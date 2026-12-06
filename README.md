@@ -46,6 +46,13 @@ MIT licensed. Status: used in production by its author; shared as-is, issues wel
 
 ---
 
+## Known limitations
+
+- **No exactly-once sending.** Google Sheets has no atomic compare-and-set and Gmail accepts a message before the queue row is updated, so a crash or two parallel runs can still send a duplicate. Run n8n with concurrency 1 (`N8N_CONCURRENCY_PRODUCTION_LIMIT=1`) and a single schedule, and reconcile uncertain sends by hand.
+- **DNS rebinding is not fully closed** in the website profiler (n8n cannot pin the resolved IP). Block private ranges and cloud metadata addresses in the network where n8n runs.
+- **AI reply classification is off by default** (`USAR_IA=false`). If you turn it on, the text of a received reply is sent to the configured model provider and its answer can mark a domain as opted out or pause follow-ups; keep a human review on those states.
+- Not tested against real Gmail, Sheets or n8n Cloud in the development environment; test with a throwaway mailbox first.
+
 # Outreach Engine (ES)
 
 Prospección en frío para n8n: perfila el sitio de cada empresa, redacta un correo corto, lo envía con rampa de calentamiento y clasifica las respuestas, con IAs gratis en cadena. Solo editas `00-config.json`, en el nodo **«Config del negocio»**. Respeta la ley de tu país (en Chile, art. 28 B de la Ley 19.496): incluye lista de bajas, identidad del remitente y freno por rebotes.
