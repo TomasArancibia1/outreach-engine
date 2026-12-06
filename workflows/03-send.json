@@ -1351,7 +1351,8 @@
       },
       "retryOnFail": true,
       "maxTries": 5,
-      "waitBetweenTries": 5000
+      "waitBetweenTries": 5000,
+      "notes": "Best-effort lock (Sheets has no atomic compare-and-set: last writer wins, re-read after 3 s). It reduces but cannot exclude duplicate sends. Run with a single production concurrency (N8N_CONCURRENCY_PRODUCTION_LIMIT=1) and never enable two schedules for this workflow. A Gmail 'already sent' check runs right before sending."
     },
     {
       "parameters": {

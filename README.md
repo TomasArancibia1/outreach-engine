@@ -37,6 +37,9 @@ Credentials are never stored in the JSON. Templates avoid invented claims (a ban
 **Security notes.**
 - Website text and email replies are **untrusted input** that is fed to LLMs, so prompt injection is possible. Mitigations: the banned-phrases list, a deterministic final quality control on every email, and templates-only drafting by default (`USAR_IA_REDACCION: false`). Keeping `MODO: 'aprobacion'` (a human approves each row) is strongly recommended. Reply drafts are never sent automatically.
 - The site profiler has an SSRF guard: only http/https on ports 80/443, and private, loopback, link-local, CGNAT and metadata addresses are rejected (also after DNS resolution).
+  **Known limit:** the check resolves DNS before connecting, but n8n cannot pin the resolved IP, so DNS rebinding is not fully closed. Run n8n in a network that cannot reach private ranges or the cloud metadata endpoint (egress firewall rules).
+- **LLM classification of replies is off by default** (`USAR_IA: false` in `00-config`). When enabled, the text of incoming replies is sent to your configured LLM providers (e.g. Groq); unclassified replies otherwise go to manual review.
+- **Duplicate-send lock is best-effort**: Google Sheets has no atomic compare-and-set, so the lock in `03-send` lowers but cannot exclude a double send. Keep n8n production concurrency at 1 (`N8N_CONCURRENCY_PRODUCTION_LIMIT=1`) and run a single schedule for the send workflow.
 - A **persistent brake** exists: when bounces trip a threshold, a reason is written to `ESTADO!B2` and nothing is sent until you delete that cell (see `docs/SHEETS.md`).
 
 MIT licensed. Status: used in production by its author; shared as-is, issues welcome.
@@ -69,6 +72,9 @@ Prospección en frío para n8n: perfila el sitio de cada empresa, redacta un cor
 
 - El texto de los sitios web y las respuestas por correo son **entrada no confiable** que se pasa a modelos de lenguaje (riesgo de inyección de instrucciones). Se mitiga con la lista de frases prohibidas y un control de calidad final determinístico, y por defecto el borrador usa solo plantillas. Te recomendamos mantener el modo `aprobacion`, donde tú apruebas cada fila. Los borradores de respuesta nunca se envían solos.
 - El perfilador de sitios tiene protección SSRF: solo http/https en los puertos 80/443, y rechaza direcciones privadas, de loopback, link-local, CGNAT y de metadatos (también tras resolver el DNS).
+  **Límite conocido:** se resuelve el DNS antes de conectar, pero n8n no permite fijar la IP resuelta, así que el DNS rebinding no queda cerrado del todo. Ejecuta n8n en una red sin acceso a rangos privados ni al endpoint de metadatos (reglas de salida del firewall).
+- **La clasificación de respuestas con IA viene apagada** (`USAR_IA: false` en `00-config`). Si la activas, el texto de las respuestas recibidas se envía a tus proveedores de IA (p. ej. Groq); sin ella, lo no clasificado va a revisión manual.
+- **El candado anti-duplicados es de mejor esfuerzo**: Google Sheets no tiene comparar-y-escribir atómico, así que el candado de `03-send` reduce pero no excluye un doble envío. Mantén la concurrencia de producción de n8n en 1 (`N8N_CONCURRENCY_PRODUCTION_LIMIT=1`) y una sola programación para el flujo de envío.
 - Existe un **freno persistente**: si los rebotes superan un umbral, se escribe el motivo en `ESTADO!B2` y no se envía nada hasta que borres esa celda (ver `docs/SHEETS.md`).
 
 Licencia MIT.
