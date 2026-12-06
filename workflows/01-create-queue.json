@@ -1,0 +1,95 @@
+{
+  "name": "Outreach Engine · 01 Create queue (run once)",
+  "nodes": [
+    {
+      "id": "pv2-129",
+      "name": "Manual",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "pv2-130",
+      "name": "Crear planilla",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://sheets.googleapis.com/v4/spreadsheets",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleSheetsOAuth2Api",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{\"properties\": {\"title\": \"ACME · Cola de aprobación\", \"timeZone\": \"America/Santiago\", \"locale\": \"es_CL\"}, \"sheets\": [{\"properties\": {\"title\": \"COLA\", \"gridProperties\": {\"frozenRowCount\": 1}}}, {\"properties\": {\"title\": \"BAJAS_V2\", \"gridProperties\": {\"frozenRowCount\": 1}}}, {\"properties\": {\"title\": \"ESTADO\", \"gridProperties\": {\"frozenRowCount\": 1}}}, {\"properties\": {\"title\": \"RESPUESTAS\", \"gridProperties\": {\"frozenRowCount\": 1}}}, {\"properties\": {\"title\": \"HISTORIAL\", \"gridProperties\": {\"frozenRowCount\": 1}}}, {\"properties\": {\"title\": \"PENDIENTES_RANKING\", \"gridProperties\": {\"frozenRowCount\": 1}}}]}",
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "REPLACE_ME",
+          "name": "REPLACE_ME (googleSheetsOAuth2Api)"
+        }
+      }
+    },
+    {
+      "id": "pv2-131",
+      "name": "Encabezados",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://sheets.googleapis.com/v4/spreadsheets/{{ $json.spreadsheetId }}/values:batchUpdate",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleSheetsOAuth2Api",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{\"valueInputOption\": \"RAW\", \"data\": [{\"range\": \"COLA!A1\", \"values\": [[\"fecha\", \"empresa\", \"dominio\", \"persona\", \"cargo\", \"correo\", \"estado_correo\", \"señal\", \"evidencia_url\", \"asunto_1\", \"cuerpo_1\", \"asunto_2\", \"cuerpo_2\", \"asunto_3\", \"cuerpo_3\", \"control\", \"aprobado\", \"clave\", \"estado_envio\", \"enviado_1\", \"enviado_2\", \"enviado_3\", \"msgid_1\", \"notas\", \"personas_detectadas\", \"senales_todas\", \"correos_publicados\", \"guesses\", \"redaccion\"]]}, {\"range\": \"BAJAS_V2!A1\", \"values\": [[\"cuando\", \"correo\", \"origen\", \"dominio\"]]}, {\"range\": \"ESTADO!A1\", \"values\": [[\"clave\", \"valor\", \"nota\"], [\"FRENO\", \"\", \"Any text in B2 stops all sending. Clear B2 to resume. H1:H2 is an internal lock: do not touch.\"]]}, {\"range\": \"RESPUESTAS!A1\", \"values\": [[\"cuando\", \"msg_id\", \"thread_id\", \"fecha\", \"de\", \"dominio\", \"clase\", \"fuente\", \"resumen\", \"accion\"]]}, {\"range\": \"HISTORIAL!A1\", \"values\": [[\"dominio\", \"correo\", \"motivo_exclusion\", \"respuesta\", \"fecha\", \"empresa\", \"origen\", \"estado\", \"notas\"], [\"example.invalid\", \"\", \"placeholder\", \"\", \"\", \"\", \"\", \"\", \"delete once you have real history; the flows need at least one data row\"]]}, {\"range\": \"PENDIENTES_RANKING!A1\", \"values\": [[\"rank\", \"empresa\", \"empresa_corta\", \"dominio\", \"web\", \"rubro\", \"comuna\", \"correo_conocido\", \"clave\", \"estado_v2\"]]}]}",
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "REPLACE_ME",
+          "name": "REPLACE_ME (googleSheetsOAuth2Api)"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Manual": {
+      "main": [
+        [
+          {
+            "node": "Crear planilla",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Crear planilla": {
+      "main": [
+        [
+          {
+            "node": "Encabezados",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

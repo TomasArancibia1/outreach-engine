@@ -1,0 +1,1456 @@
+{
+  "name": "Outreach Engine · 04 Replies",
+  "nodes": [
+    {
+      "id": "pv3-401",
+      "name": "Manual",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "pv3-402",
+      "name": "Cada 20 min (7–22 h)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        200
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 */20 7-22 * * *"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "pv3-403",
+      "name": "Config del negocio",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        110,
+        100
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "value": "YOUR_CONFIG_WORKFLOW_ID",
+          "mode": "id"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "mode": "once",
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "notes": "Trae la configuración del negocio desde el subflujo «Outreach Engine · Config»: es el ÚNICO lugar donde se edita el negocio."
+    },
+    {
+      "id": "pv3-404",
+      "name": "Config",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        100
+      ],
+      "parameters": {
+        "jsCode": "// ============================================================\n//  CONFIG (local) · recibe la configuración del negocio desde el subflujo\n//  «Outreach Engine · Config» y agrega fecha, hora y guardas de este flujo.\n//  Aquí NO hay datos del negocio: se editan en el subflujo.\n// ============================================================\nconst C = JSON.parse(JSON.stringify($input.first().json || {}));\nif (!C.NEGOCIO || !C.REMITENTE || !Array.isArray(C.RAMPA)) throw new Error('No llegó la configuración del negocio desde el subflujo «Outreach Engine · Config». Se detiene.');\n// ---------- guardas de calendario ----------\nconst ahora = new Date();\nconst partes = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: C.ZONA, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false, weekday: 'short' }).formatToParts(ahora).map(p => [p.type, p.value]));\nconst hoy = `${partes.year}-${partes.month}-${partes.day}`;\nconst hora = Number(partes.hour) % 24;\nconst dia = partes.weekday;\nconst habil = !['Sat', 'Sun'].includes(dia) && !C.FERIADOS.includes(hoy);\nlet manual = false;\ntry { manual = $('Manual').isExecuted; } catch (e) { manual = false; }\n// epoch (segundos) del inicio de hoy en Chile, para búsquedas «after:» en Gmail\nconst offMin = (() => { const t = new Date(hoy + 'T12:00:00Z'); return Math.round((new Date(t.toLocaleString('en-US', { timeZone: C.ZONA })) - new Date(t.toLocaleString('en-US', { timeZone: 'UTC' }))) / 60000); })();\nC.INICIO_HOY_EPOCH = Math.floor((Date.parse(hoy + 'T00:00:00Z') - offMin * 60000) / 1000);\nC.HOY = hoy; C.HORA = hora; C.MINUTO = Number(partes.minute); C.DIA = dia; C.ES_HABIL = habil; C.MANUAL = manual;\nC.TOPE_RAMPA_HOY = Math.min((C.RAMPA.filter(r => r.desde <= hoy).pop() || { tope: 0 }).tope, C.TOPE_ABSOLUTO_CASILLA);\nC.TOPE_POR_CORRIDA = Math.min(Math.max(C.TOPE_RAMPA_HOY, 1), C.TOPE_POR_CORRIDA_MAX);   // la oferta de primeros correos sigue a la rampa\nC.TOPE = manual ? C.TOPE_PRUEBA_MANUAL : C.TOPE_POR_CORRIDA;\nC.MAX_REVISAR = manual ? Math.max(C.TOPE_PRUEBA_MANUAL * 3, 6) : Math.max(C.MAX_EMPRESAS_REVISADAS, C.TOPE * 3);\nfor (const k of C.IA) C['IA' + k.slot] = k;   // acceso fácil desde los nodos IA\n\nif (!/^[A-Za-z0-9_-]{20,}$/.test(C.COLA_ID)) throw new Error('Falta COLA_ID en Config.');\nif (C.COLA_ID === C.SHEET_ID) throw new Error('COLA_ID es la planilla maestra: este flujo nunca escribe en la maestra. Se detiene.');\nif (!['autopiloto', 'aprobacion'].includes(C.MODO)) throw new Error('MODO debe ser autopiloto o aprobacion.');\nif (C.RAMPA.some(r => r.tope > C.TOPE_ABSOLUTO_CASILLA)) throw new Error('La rampa supera el tope absoluto de la casilla.');\nif (!C.MATERIA_PIE || !C.ESTADOS_ENVIABLES) throw new Error('Faltan MATERIA_PIE o ESTADOS_ENVIABLES en la configuración del negocio.');\n// respuestas: se leen todos los días; nada sale hacia prospectos desde este flujo\nreturn [{ json: C }];\n"
+      }
+    },
+    {
+      "id": "pv3-405",
+      "name": "Mi correo",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        100
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "https://gmail.googleapis.com/gmail/v1/users/me/profile",
+        "options": {
+          "timeout": 30000
+        },
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "gmailOAuth2"
+      },
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_ME",
+          "name": "REPLACE_ME (gmailOAuth2)"
+        }
+      }
+    },
+    {
+      "id": "pv3-406",
+      "name": "Verificar remitente",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        100
+      ],
+      "parameters": {
+        "jsCode": "const C = $('Config').first().json;\nconst yo = String(($input.first().json || {}).emailAddress || '').toLowerCase();\n// guardia: solo trabaja con la casilla del remitente. Sin ella se detiene sin hacer nada (en manual lo explica).\nif (yo !== C.REMITENTE) {\n  if (C.MANUAL) throw new Error('La credencial Gmail elegida es de «' + (yo || 'desconocido') + '», no de ' + C.REMITENTE + '. Elige la credencial «Gmail you@example.com» en todos los nodos Gmail.');\n  return [];\n}\nreturn [{ json: { remitente: yo } }];"
+      }
+    },
+    {
+      "id": "pv3-407",
+      "name": "Leer COLA",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        880,
+        100
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "=https://sheets.googleapis.com/v4/spreadsheets/{{ $('Config').first().json.COLA_ID }}/values/{{ encodeURIComponent($('Config').first().json.COLA_HOJA + '!A1:AC50000') }}",
+        "options": {
+          "timeout": 60000
+        },
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleSheetsOAuth2Api"
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "REPLACE_ME",
+          "name": "REPLACE_ME (googleSheetsOAuth2Api)"
+        }
+      }
+    },
+    {
+      "id": "pv3-408",
+      "name": "Leer RESPUESTAS",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1100,
+        100
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "=https://sheets.googleapis.com/v4/spreadsheets/{{ $('Config').first().json.COLA_ID }}/values/{{ encodeURIComponent($('Config').first().json.COLA_HOJA_RESPUESTAS + '!A1:J50000') }}",
+        "options": {
+          "timeout": 60000
+        },
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleSheetsOAuth2Api"
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "REPLACE_ME",
+          "name": "REPLACE_ME (googleSheetsOAuth2Api)"
+        }
+      }
+    },
+    {
+      "id": "pv3-409",
+      "name": "Preparar búsqueda",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        100
+      ],
+      "parameters": {
+        "jsCode": "// ---------- URL mínima (el sandbox de Code en este n8n no trae URL) ----------\nclass MiniURL {\n  constructor(input, base) {\n    let s = String(input == null ? '' : input).trim().replace(/[\\t\\n\\r]/g, '');\n    const abs = /^([a-z][a-z0-9+.-]*):/i.exec(s);\n    if (!abs) {\n      if (base === undefined) throw new TypeError('Invalid URL: ' + s);\n      const b = base instanceof MiniURL ? base : new MiniURL(base);\n      if (s.startsWith('//')) s = b.protocol + s;\n      else if (s.startsWith('/')) s = b.origin + s;\n      else if (s.startsWith('?')) s = b.origin + b.pathname + s;\n      else if (s.startsWith('#') || s === '') s = b.origin + b.pathname + b.search + s;\n      else s = b.origin + b.pathname.replace(/[^/]*$/, '') + s;\n    }\n    const m = /^([a-z][a-z0-9+.-]*:)\\/\\/(?:([^@/?#]*)@)?(\\[[^\\]]+\\]|[^:/?#]*)(?::(\\d*))?([^?#]*)(\\?[^#]*)?(#.*)?$/i.exec(s);\n    if (!m) {\n      const o = /^([a-z][a-z0-9+.-]*:)(.*)$/i.exec(s);\n      if (!o) throw new TypeError('Invalid URL: ' + s);\n      this.protocol = o[1].toLowerCase(); this.username = ''; this.password = ''; this.hostname = ''; this.port = ''; this.pathname = o[2]; this.search = ''; this.hash = ''; this._opaque = true;\n      return;\n    }\n    this.protocol = m[1].toLowerCase();\n    const ui = (m[2] || '').split(':'); this.username = m[2] ? ui[0] : ''; this.password = m[2] ? (ui[1] || '') : '';\n    this.hostname = (m[3] || '').toLowerCase();\n    if (!this.hostname && /^https?:$/.test(this.protocol)) throw new TypeError('Invalid URL: ' + s);\n    const p = m[4] || '';\n    this.port = (this.protocol === 'https:' && p === '443') || (this.protocol === 'http:' && p === '80') ? '' : p;\n    let path = m[5] || '/'; if (!path.startsWith('/')) path = '/' + path;\n    const out = [];\n    for (const seg of path.split('/').slice(1)) { if (seg === '..') out.pop(); else if (seg !== '.') out.push(seg); }\n    this.pathname = '/' + out.join('/');\n    if (/\\/\\.\\.?$/.test(path)) this.pathname = this.pathname.replace(/\\/?$/, '/');\n    this.search = m[6] && m[6] !== '?' ? m[6] : '';\n    this.hash = m[7] && m[7] !== '#' ? m[7] : '';\n  }\n  get host() { return this.hostname + (this.port ? ':' + this.port : ''); }\n  get origin() { return this._opaque ? 'null' : this.protocol + '//' + this.host; }\n  get href() { return this._opaque ? this.protocol + this.pathname : this.origin + this.pathname + this.search + this.hash; }\n  toString() { return this.href; }\n}\nconst URL = (typeof globalThis.URL === 'function') ? globalThis.URL : MiniURL;\n\n// ---------- normalización compartida ----------\nconst PROVEEDORES_PUBLICOS = ['gmail.com','hotmail.com','outlook.com','yahoo.com','yahoo.es','live.com','icloud.com','hotmail.cl','outlook.cl','gmail.cl','msn.com','protonmail.com','vtr.net','entelchile.net','terra.cl','123mail.cl'];\nfunction normCorreo(c) {\n  c = String(c || '').trim().toLowerCase().replace(/^mailto:/, '').replace(/[<>\"'\\s]/g, '');\n  const m = c.match(/^([^@]+)@([^@]+)$/);\n  if (!m) return '';\n  const local = m[1].split('+')[0];\n  return local + '@' + m[2].replace(/\\.$/, '');\n}\nfunction dominioDe(x) {\n  x = String(x || '').trim().toLowerCase();\n  if (!x) return '';\n  if (x.includes('@') && !x.includes('/')) return x.split('@').pop().replace(/\\.$/, '');\n  try { const u = new URL(/^https?:\\/\\//.test(x) ? x : 'http://' + x); return u.hostname.replace(/^www\\d?\\./, '').replace(/\\.$/, ''); } catch (e) { return ''; }\n}\nfunction cubreDominio(dom, bloqueado) { return dom === bloqueado || dom.endsWith('.' + bloqueado); }\nfunction construirBajas(filasMaestra, filasV2, extraDominios) {\n  const correos = new Set(), dominios = new Set(extraDominios || []);\n  const add = (v) => {\n    const s = String(v || '').trim().toLowerCase();\n    if (!s) return;\n    for (const tok of s.split(/[\\s,;]+/)) {\n      if (!tok) continue;\n      if (tok.startsWith('@')) { dominios.add(tok.slice(1)); continue; }\n      if (tok.includes('@')) {\n        const n = normCorreo(tok);\n        if (n) {\n          correos.add(n);\n          const d = n.split('@')[1];\n          // una baja de una persona cubre a su empresa (no a gmail/hotmail)\n          if (d && !PROVEEDORES_PUBLICOS.includes(d)) dominios.add(d);\n        }\n      } else if (/^[a-z0-9.-]+\\.[a-z]{2,}$/.test(tok)) dominios.add(tok.replace(/^www\\./, ''));\n    }\n  };\n  for (const r of (filasMaestra || []).slice(1)) add(r[1]);\n  for (const r of (filasV2 || []).slice(1)) add(r[1]);\n  return { correos, dominios, total: correos.size + dominios.size };\n}\nfunction enBajas(correo, B) {\n  const n = normCorreo(correo); if (!n) return true;\n  if (B.correos.has(n)) return true;\n  const d = n.split('@')[1];\n  for (const b of B.dominios) if (cubreDominio(d, b)) return true;\n  return false;\n}\nfunction dominioEnBajas(dom, B) { for (const b of B.dominios) if (cubreDominio(dom, b)) return true; return false; }\n// hilos enviados guardados en la columna msgid_1 de la COLA: «1:<id>/<threadId>/<Message-ID> | 2:... | 3:...»\n// (también acepta el formato antiguo «<id> / <threadId>»)\nfunction hilosDe(celda) {\n  const out = [];\n  for (const m of String(celda || '').matchAll(/([0-9a-f]{8,})\\s*\\/\\s*([0-9a-f]{8,})(?:\\s*\\/\\s*(<[^>\\s]+>))?/gi)) out.push({ id: m[1], thread: m[2], msgid: m[3] || '' });\n  return out;\n}\n\nconst C = $('Config').first().json;\nconst vals = (n) => { const j = $(n).first().json || {}; return Array.isArray(j.values) ? j.values : []; };\nconst COLA = vals('Leer COLA'); if (COLA.length < 1) throw new Error('No pude leer la COLA.');\nconst H = COLA[0].map(x => String(x).trim()); const ix = (k) => H.indexOf(k);\nconst doms = new Set();\nfor (const r of COLA.slice(1)) if ([1, 2, 3].some(n => String(r[ix('enviado_' + n)] || ''))) { const d = String(r[ix('dominio')] || '').toLowerCase(); if (d) doms.add(d); const dc = normCorreo(r[ix('correo')]).split('@')[1]; if (dc && !PROVEEDORES_PUBLICOS.includes(dc)) doms.add(dc); }\n// 1) rebotes  2) cualquier mensaje entrante reciente: «Nuevos» deja solo los que caen en un hilo enviado por este flujo\n//    (así se leen respuestas desde gmail/hotmail o reenvíos dentro del hilo)  3) correos desde los dominios contactados\nconst out = [{ json: { q: 'newer_than:21d -in:sent from:(mailer-daemon OR postmaster)', tipo: 'rebotes' } }, { json: { q: 'newer_than:7d -from:me -in:sent -in:chats', tipo: 'hilos' } }];\nconst L = [...doms];\nfor (let i = 0; i < L.length; i += 25) out.push({ json: { q: 'newer_than:21d -in:sent -from:me from:(' + L.slice(i, i + 25).join(' OR ') + ')', tipo: 'respuestas' } });\nif (!L.length) return [];\nreturn out;"
+      }
+    },
+    {
+      "id": "pv3-410",
+      "name": "Buscar en Gmail",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1540,
+        100
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "=https://gmail.googleapis.com/gmail/v1/users/{{ encodeURIComponent($('Config').first().json.REMITENTE) }}/messages",
+        "options": {
+          "timeout": 30000
+        },
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "gmailOAuth2",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "q",
+              "value": "={{ $json.q }}"
+            },
+            {
+              "name": "maxResults",
+              "value": "50"
+            },
+            {
+              "name": "includeSpamTrash",
+              "value": "false"
+            }
+          ]
+        }
+      },
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_ME",
+          "name": "REPLACE_ME (gmailOAuth2)"
+        }
+      }
+    },
+    {
+      "id": "pv3-411",
+      "name": "Nuevos",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1760,
+        100
+      ],
+      "parameters": {
+        "jsCode": "// ---------- URL mínima (el sandbox de Code en este n8n no trae URL) ----------\nclass MiniURL {\n  constructor(input, base) {\n    let s = String(input == null ? '' : input).trim().replace(/[\\t\\n\\r]/g, '');\n    const abs = /^([a-z][a-z0-9+.-]*):/i.exec(s);\n    if (!abs) {\n      if (base === undefined) throw new TypeError('Invalid URL: ' + s);\n      const b = base instanceof MiniURL ? base : new MiniURL(base);\n      if (s.startsWith('//')) s = b.protocol + s;\n      else if (s.startsWith('/')) s = b.origin + s;\n      else if (s.startsWith('?')) s = b.origin + b.pathname + s;\n      else if (s.startsWith('#') || s === '') s = b.origin + b.pathname + b.search + s;\n      else s = b.origin + b.pathname.replace(/[^/]*$/, '') + s;\n    }\n    const m = /^([a-z][a-z0-9+.-]*:)\\/\\/(?:([^@/?#]*)@)?(\\[[^\\]]+\\]|[^:/?#]*)(?::(\\d*))?([^?#]*)(\\?[^#]*)?(#.*)?$/i.exec(s);\n    if (!m) {\n      const o = /^([a-z][a-z0-9+.-]*:)(.*)$/i.exec(s);\n      if (!o) throw new TypeError('Invalid URL: ' + s);\n      this.protocol = o[1].toLowerCase(); this.username = ''; this.password = ''; this.hostname = ''; this.port = ''; this.pathname = o[2]; this.search = ''; this.hash = ''; this._opaque = true;\n      return;\n    }\n    this.protocol = m[1].toLowerCase();\n    const ui = (m[2] || '').split(':'); this.username = m[2] ? ui[0] : ''; this.password = m[2] ? (ui[1] || '') : '';\n    this.hostname = (m[3] || '').toLowerCase();\n    if (!this.hostname && /^https?:$/.test(this.protocol)) throw new TypeError('Invalid URL: ' + s);\n    const p = m[4] || '';\n    this.port = (this.protocol === 'https:' && p === '443') || (this.protocol === 'http:' && p === '80') ? '' : p;\n    let path = m[5] || '/'; if (!path.startsWith('/')) path = '/' + path;\n    const out = [];\n    for (const seg of path.split('/').slice(1)) { if (seg === '..') out.pop(); else if (seg !== '.') out.push(seg); }\n    this.pathname = '/' + out.join('/');\n    if (/\\/\\.\\.?$/.test(path)) this.pathname = this.pathname.replace(/\\/?$/, '/');\n    this.search = m[6] && m[6] !== '?' ? m[6] : '';\n    this.hash = m[7] && m[7] !== '#' ? m[7] : '';\n  }\n  get host() { return this.hostname + (this.port ? ':' + this.port : ''); }\n  get origin() { return this._opaque ? 'null' : this.protocol + '//' + this.host; }\n  get href() { return this._opaque ? this.protocol + this.pathname : this.origin + this.pathname + this.search + this.hash; }\n  toString() { return this.href; }\n}\nconst URL = (typeof globalThis.URL === 'function') ? globalThis.URL : MiniURL;\n\n// ---------- normalización compartida ----------\nconst PROVEEDORES_PUBLICOS = ['gmail.com','hotmail.com','outlook.com','yahoo.com','yahoo.es','live.com','icloud.com','hotmail.cl','outlook.cl','gmail.cl','msn.com','protonmail.com','vtr.net','entelchile.net','terra.cl','123mail.cl'];\nfunction normCorreo(c) {\n  c = String(c || '').trim().toLowerCase().replace(/^mailto:/, '').replace(/[<>\"'\\s]/g, '');\n  const m = c.match(/^([^@]+)@([^@]+)$/);\n  if (!m) return '';\n  const local = m[1].split('+')[0];\n  return local + '@' + m[2].replace(/\\.$/, '');\n}\nfunction dominioDe(x) {\n  x = String(x || '').trim().toLowerCase();\n  if (!x) return '';\n  if (x.includes('@') && !x.includes('/')) return x.split('@').pop().replace(/\\.$/, '');\n  try { const u = new URL(/^https?:\\/\\//.test(x) ? x : 'http://' + x); return u.hostname.replace(/^www\\d?\\./, '').replace(/\\.$/, ''); } catch (e) { return ''; }\n}\nfunction cubreDominio(dom, bloqueado) { return dom === bloqueado || dom.endsWith('.' + bloqueado); }\nfunction construirBajas(filasMaestra, filasV2, extraDominios) {\n  const correos = new Set(), dominios = new Set(extraDominios || []);\n  const add = (v) => {\n    const s = String(v || '').trim().toLowerCase();\n    if (!s) return;\n    for (const tok of s.split(/[\\s,;]+/)) {\n      if (!tok) continue;\n      if (tok.startsWith('@')) { dominios.add(tok.slice(1)); continue; }\n      if (tok.includes('@')) {\n        const n = normCorreo(tok);\n        if (n) {\n          correos.add(n);\n          const d = n.split('@')[1];\n          // una baja de una persona cubre a su empresa (no a gmail/hotmail)\n          if (d && !PROVEEDORES_PUBLICOS.includes(d)) dominios.add(d);\n        }\n      } else if (/^[a-z0-9.-]+\\.[a-z]{2,}$/.test(tok)) dominios.add(tok.replace(/^www\\./, ''));\n    }\n  };\n  for (const r of (filasMaestra || []).slice(1)) add(r[1]);\n  for (const r of (filasV2 || []).slice(1)) add(r[1]);\n  return { correos, dominios, total: correos.size + dominios.size };\n}\nfunction enBajas(correo, B) {\n  const n = normCorreo(correo); if (!n) return true;\n  if (B.correos.has(n)) return true;\n  const d = n.split('@')[1];\n  for (const b of B.dominios) if (cubreDominio(d, b)) return true;\n  return false;\n}\nfunction dominioEnBajas(dom, B) { for (const b of B.dominios) if (cubreDominio(dom, b)) return true; return false; }\n// hilos enviados guardados en la columna msgid_1 de la COLA: «1:<id>/<threadId>/<Message-ID> | 2:... | 3:...»\n// (también acepta el formato antiguo «<id> / <threadId>»)\nfunction hilosDe(celda) {\n  const out = [];\n  for (const m of String(celda || '').matchAll(/([0-9a-f]{8,})\\s*\\/\\s*([0-9a-f]{8,})(?:\\s*\\/\\s*(<[^>\\s]+>))?/gi)) out.push({ id: m[1], thread: m[2], msgid: m[3] || '' });\n  return out;\n}\n\nconst vals = (n) => { const j = $(n).first().json || {}; return Array.isArray(j.values) ? j.values : []; };\nconst RESP = vals('Leer RESPUESTAS'); const HR = (RESP[0] || []).map(String);\nconst hechos = new Set(RESP.slice(1).map(r => String(r[HR.indexOf('msg_id')] || '')));\nconst COLA = vals('Leer COLA'); const H = (COLA[0] || []).map(x => String(x).trim());\nconst hilos = new Set(); for (const r of COLA.slice(1)) for (const h of hilosDe(r[H.indexOf('msgid_1')])) hilos.add(h.thread);\nconst busq = $('Preparar búsqueda').all().map(i => i.json);\nconst res = $input.all().map(i => i.json);\nif (res.length !== busq.length) throw new Error('Desalineación entre búsquedas y resultados de Gmail: se detiene.');\nconst ids = [];\nres.forEach((it, k) => {\n  for (const m of (it.messages || [])) {\n    if (busq[k].tipo === 'hilos' && !hilos.has(String(m.threadId))) continue;   // no es respuesta a un correo de este flujo\n    if (!hechos.has(m.id) && !ids.includes(m.id)) ids.push(m.id);\n  }\n});\nreturn ids.slice(0, 25).map(id => ({ json: { id } }));"
+      }
+    },
+    {
+      "id": "pv3-412",
+      "name": "Leer mensaje",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1980,
+        100
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "=https://gmail.googleapis.com/gmail/v1/users/{{ encodeURIComponent($('Config').first().json.REMITENTE) }}/messages/{{ $json.id }}?format=full",
+        "options": {
+          "timeout": 30000
+        },
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "gmailOAuth2"
+      },
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_ME",
+          "name": "REPLACE_ME (gmailOAuth2)"
+        }
+      }
+    },
+    {
+      "id": "pv3-413",
+      "name": "Preclasificar (reglas)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2200,
+        100
+      ],
+      "parameters": {
+        "jsCode": "// ---------- URL mínima (el sandbox de Code en este n8n no trae URL) ----------\nclass MiniURL {\n  constructor(input, base) {\n    let s = String(input == null ? '' : input).trim().replace(/[\\t\\n\\r]/g, '');\n    const abs = /^([a-z][a-z0-9+.-]*):/i.exec(s);\n    if (!abs) {\n      if (base === undefined) throw new TypeError('Invalid URL: ' + s);\n      const b = base instanceof MiniURL ? base : new MiniURL(base);\n      if (s.startsWith('//')) s = b.protocol + s;\n      else if (s.startsWith('/')) s = b.origin + s;\n      else if (s.startsWith('?')) s = b.origin + b.pathname + s;\n      else if (s.startsWith('#') || s === '') s = b.origin + b.pathname + b.search + s;\n      else s = b.origin + b.pathname.replace(/[^/]*$/, '') + s;\n    }\n    const m = /^([a-z][a-z0-9+.-]*:)\\/\\/(?:([^@/?#]*)@)?(\\[[^\\]]+\\]|[^:/?#]*)(?::(\\d*))?([^?#]*)(\\?[^#]*)?(#.*)?$/i.exec(s);\n    if (!m) {\n      const o = /^([a-z][a-z0-9+.-]*:)(.*)$/i.exec(s);\n      if (!o) throw new TypeError('Invalid URL: ' + s);\n      this.protocol = o[1].toLowerCase(); this.username = ''; this.password = ''; this.hostname = ''; this.port = ''; this.pathname = o[2]; this.search = ''; this.hash = ''; this._opaque = true;\n      return;\n    }\n    this.protocol = m[1].toLowerCase();\n    const ui = (m[2] || '').split(':'); this.username = m[2] ? ui[0] : ''; this.password = m[2] ? (ui[1] || '') : '';\n    this.hostname = (m[3] || '').toLowerCase();\n    if (!this.hostname && /^https?:$/.test(this.protocol)) throw new TypeError('Invalid URL: ' + s);\n    const p = m[4] || '';\n    this.port = (this.protocol === 'https:' && p === '443') || (this.protocol === 'http:' && p === '80') ? '' : p;\n    let path = m[5] || '/'; if (!path.startsWith('/')) path = '/' + path;\n    const out = [];\n    for (const seg of path.split('/').slice(1)) { if (seg === '..') out.pop(); else if (seg !== '.') out.push(seg); }\n    this.pathname = '/' + out.join('/');\n    if (/\\/\\.\\.?$/.test(path)) this.pathname = this.pathname.replace(/\\/?$/, '/');\n    this.search = m[6] && m[6] !== '?' ? m[6] : '';\n    this.hash = m[7] && m[7] !== '#' ? m[7] : '';\n  }\n  get host() { return this.hostname + (this.port ? ':' + this.port : ''); }\n  get origin() { return this._opaque ? 'null' : this.protocol + '//' + this.host; }\n  get href() { return this._opaque ? this.protocol + this.pathname : this.origin + this.pathname + this.search + this.hash; }\n  toString() { return this.href; }\n}\nconst URL = (typeof globalThis.URL === 'function') ? globalThis.URL : MiniURL;\n\n// ---------- normalización compartida ----------\nconst PROVEEDORES_PUBLICOS = ['gmail.com','hotmail.com','outlook.com','yahoo.com','yahoo.es','live.com','icloud.com','hotmail.cl','outlook.cl','gmail.cl','msn.com','protonmail.com','vtr.net','entelchile.net','terra.cl','123mail.cl'];\nfunction normCorreo(c) {\n  c = String(c || '').trim().toLowerCase().replace(/^mailto:/, '').replace(/[<>\"'\\s]/g, '');\n  const m = c.match(/^([^@]+)@([^@]+)$/);\n  if (!m) return '';\n  const local = m[1].split('+')[0];\n  return local + '@' + m[2].replace(/\\.$/, '');\n}\nfunction dominioDe(x) {\n  x = String(x || '').trim().toLowerCase();\n  if (!x) return '';\n  if (x.includes('@') && !x.includes('/')) return x.split('@').pop().replace(/\\.$/, '');\n  try { const u = new URL(/^https?:\\/\\//.test(x) ? x : 'http://' + x); return u.hostname.replace(/^www\\d?\\./, '').replace(/\\.$/, ''); } catch (e) { return ''; }\n}\nfunction cubreDominio(dom, bloqueado) { return dom === bloqueado || dom.endsWith('.' + bloqueado); }\nfunction construirBajas(filasMaestra, filasV2, extraDominios) {\n  const correos = new Set(), dominios = new Set(extraDominios || []);\n  const add = (v) => {\n    const s = String(v || '').trim().toLowerCase();\n    if (!s) return;\n    for (const tok of s.split(/[\\s,;]+/)) {\n      if (!tok) continue;\n      if (tok.startsWith('@')) { dominios.add(tok.slice(1)); continue; }\n      if (tok.includes('@')) {\n        const n = normCorreo(tok);\n        if (n) {\n          correos.add(n);\n          const d = n.split('@')[1];\n          // una baja de una persona cubre a su empresa (no a gmail/hotmail)\n          if (d && !PROVEEDORES_PUBLICOS.includes(d)) dominios.add(d);\n        }\n      } else if (/^[a-z0-9.-]+\\.[a-z]{2,}$/.test(tok)) dominios.add(tok.replace(/^www\\./, ''));\n    }\n  };\n  for (const r of (filasMaestra || []).slice(1)) add(r[1]);\n  for (const r of (filasV2 || []).slice(1)) add(r[1]);\n  return { correos, dominios, total: correos.size + dominios.size };\n}\nfunction enBajas(correo, B) {\n  const n = normCorreo(correo); if (!n) return true;\n  if (B.correos.has(n)) return true;\n  const d = n.split('@')[1];\n  for (const b of B.dominios) if (cubreDominio(d, b)) return true;\n  return false;\n}\nfunction dominioEnBajas(dom, B) { for (const b of B.dominios) if (cubreDominio(dom, b)) return true; return false; }\n// hilos enviados guardados en la columna msgid_1 de la COLA: «1:<id>/<threadId>/<Message-ID> | 2:... | 3:...»\n// (también acepta el formato antiguo «<id> / <threadId>»)\nfunction hilosDe(celda) {\n  const out = [];\n  for (const m of String(celda || '').matchAll(/([0-9a-f]{8,})\\s*\\/\\s*([0-9a-f]{8,})(?:\\s*\\/\\s*(<[^>\\s]+>))?/gi)) out.push({ id: m[1], thread: m[2], msgid: m[3] || '' });\n  return out;\n}\n\n// ---------- CONTROL E (determinístico, compartido por los dos flujos) ----------\nconst FRASES_PROHIBIDAS = [\n  'espero que estés bien','espero que esté bien','espero que se encuentre bien','espero que te encuentres bien','quería contactarte','quería contactarlo','quería contactarla','queria contactarte',\n  'sin compromiso','imagina que','imagínate','imagine que','pregunta rápida','pregunta rapida',\n  'te escribo para','le escribo para','me tomo la libertad','estimado','estimada','estimados','junto con saludar','aprovecho de','aprovecho la instancia',\n  'quedo atento','quedo atenta','quedo atentos','quedo a la espera','quedo a disposición','quedo a su disposición','agendemos una llamada','agendemos una reunión','agendar una llamada',\n  'solución integral','soluciones integrales','potenciar','llevar al siguiente nivel','siguiente nivel','sinergia','de manera eficiente y eficaz','win-win','ganar-ganar',\n  'no dude en','no dudes en','a la brevedad','oportunidad única','oferta imperdible','100% garantizado','revolucionar','transformación digital integral','valor agregado',\n  'saludos cordiales','cordialmente','atentamente','un gusto saludarte','un gusto saludarlo','espero tu respuesta','espero su respuesta','me encantaría','líder en el mercado',\n];\nfunction inicioProhibido(t, C) { const neg = String((C && C.NEGOCIO) || '').toLowerCase().replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\$&'); const x = String(t || '').trim(); return new RegExp('^(yo|nosotros|nosotras|nuestra empresa' + (neg ? '|en ' + neg : '') + ')(?![a-záéíóúñ])', 'i').test(x) || /^[a-záéíóúñ]+(amos|emos|imos)(?![a-záéíóúñ])/i.test(x); }   // tampoco partir con un verbo en «nosotros» (Observamos, Vimos, Queremos)\nfunction frasesProhibidas(C) { return FRASES_PROHIBIDAS.concat(((C && C.FRASES_PROHIBIDAS_EXTRA) || []).map(f => String(f).toLowerCase())); }\nconst RE_ETIQUETA = /\\{\\{?[^}]*\\}?\\}|\\[[A-ZÁÉÍÓÚÑ_ ]{3,}\\]|\\bundefined\\b|\\bnull\\b|\\bNaN\\b/;\nconst RE_URL = /\\bhttps?:\\/\\/\\S+|\\bwww\\.\\S+|(?<![@\\w.-])[a-z0-9-]+\\.(?:cl|com|net|org|io|co|app|dev|ai)(?:\\/\\S*)?\\b/gi;\nconst RE_HTML = /<\\/?[a-z][^>]*>|&[a-z]+;|&#\\d+;/i;\nconst RE_FORMATO = /\\*\\*|__|^\\s*[-*•·]\\s+|^\\s*\\d+[.)]\\s+/m;\nconst RE_GUION_LARGO = /[—–]/;\nfunction palabras(t) { return String(t || '').split(/\\s+/).filter(w => /[a-záéíóúñü0-9]/i.test(w)).length; }\nfunction contarPreguntas(t) { return (String(t).match(/\\?/g) || []).length; }\nfunction lineaBajaOk(t, C) { return /respondan? «no»|respondan? \"no\"|responde «no»/i.test(t) && t.includes(C.REMITENTE); }\nfunction identidadOk(t, C) { return t.includes(C.NOMBRE_REMITENTE) && t.includes(C.MARCA_REMITENTE) && t.includes(C.REMITENTE); }\n// corpus = texto completo del correo (cuerpo + pie). cuerpo = sin pie (para límites de palabras de D)\nfunction controlCorreo(n, asunto, cuerpo, completo, C) {\n  const m = [];\n  const all = asunto + '\\n' + completo;\n  if (RE_ETIQUETA.test(all)) m.push('etiqueta_sin_renderizar');\n  const low = all.toLowerCase();\n  for (const f of frasesProhibidas(C)) if (low.includes(f)) m.push('frase_prohibida:' + f);\n  if (palabras(completo) > 220) m.push('mas_de_220_palabras');\n  const enlaces = (completo.match(RE_URL) || []).filter(u => !/@/.test(u));\n  if (enlaces.length > 1) m.push('mas_de_1_enlace');\n  if (n === 1 && enlaces.length) m.push('enlace_en_correo_1');\n  if (RE_HTML.test(all)) m.push('contiene_html');\n  if (RE_FORMATO.test(cuerpo)) m.push('negrita_cursiva_o_vinetas');\n  if (RE_GUION_LARGO.test(all)) m.push('guion_largo');\n  if (/[()]/.test(cuerpo) || /[()]/.test(asunto)) m.push('parentesis');\n  const primera = cuerpo.split('\\n').map(x => x.trim()).filter(Boolean);\n  const arranque = (primera[0] || '').match(/^hola\\b[^:]*:$/i) ? (primera[1] || '') : (primera[0] || '');\n  if (inicioProhibido(arranque, C)) m.push('parte_con_yo_o_nosotros');\n  if (contarPreguntas(cuerpo) > 1) m.push('mas_de_1_pregunta');\n  const lim = { 1: 75, 2: 60, 3: 40 }[n];\n  if (palabras(cuerpo) >= lim) m.push('cuerpo_' + n + '_supera_' + lim + '_palabras');\n  const a = asunto.trim();\n  if (a !== a.toLowerCase()) m.push('asunto_con_mayusculas');\n  const pa = a.split(/\\s+/).filter(Boolean).length; if (pa < 2 || pa > 5) m.push('asunto_' + pa + '_palabras');\n  if (!lineaBajaOk(completo, C)) m.push('falta_linea_de_baja');\n  if (!identidadOk(completo, C)) m.push('falta_identidad_remitente');\n  if (!C.MATERIA_PIE || !completo.includes(C.MATERIA_PIE)) m.push('falta_materia_art28B');\n  return m;\n}\n// control de la secuencia completa + destinatario\nfunction controlE(fila, ctx, C) {\n  const m = [];\n  const correo = normCorreo(fila.correo);\n  if (!correo) m.push('sin_destinatario');\n  if (!(C.ESTADOS_ENVIABLES || []).includes(fila.estado_correo)) m.push('direccion_no_deliverable:' + (fila.estado_correo || 'vacio'));\n  if (ctx.destinatario_registro !== undefined && normCorreo(ctx.destinatario_registro) !== correo) m.push('destinatario_distinto_del_registro');\n  if (ctx.bajas && correo && enBajas(correo, ctx.bajas)) m.push('destinatario_en_BAJAS');\n  if (ctx.bajas && fila.dominio && dominioEnBajas(fila.dominio, ctx.bajas)) m.push('dominio_en_BAJAS');\n  for (const n of [1, 2, 3]) {\n    const r = controlCorreo(n, fila['asunto_' + n] || '', fila['_cuerpo_' + n] || cuerpoSinPie(fila['cuerpo_' + n] || ''), fila['cuerpo_' + n] || '', C);\n    for (const x of r) m.push('c' + n + ':' + x);\n  }\n  const excl = ((fila.cuerpo_1 || '') + (fila.cuerpo_2 || '') + (fila.cuerpo_3 || '')).split('!').length - 1;\n  if (excl > 1) m.push('mas_de_1_exclamacion_en_secuencia');\n  const asuntos = [fila.asunto_1, fila.asunto_2, fila.asunto_3].map(x => String(x || '').trim());\n  if (new Set(asuntos).size < 3) m.push('asuntos_repetidos');\n  return m;\n}\nconst MARCA_PIE = '\\n\\n--\\n';\nfunction cuerpoSinPie(t) { const i = String(t).indexOf(MARCA_PIE); return i < 0 ? String(t) : String(t).slice(0, i); }\n// detección de baja en español (en cualquier parte del texto)\nconst FRASES_BAJA = ['no gracias','no, gracias','saquen mi correo','sáquenme','saquenme','sácame','sacame','dar de baja','darme de baja','baja','no me escriban','no me escribas','no me interesa recibir','eliminar de su lista','eliminarme de su lista','elimínenme','eliminenme','borrar mi correo','unsubscribe','stop','no volver a escribir','no vuelvan a escribir'];\nfunction esBaja(texto) { const t = ' ' + String(texto || '').toLowerCase().normalize('NFC').replace(/\\s+/g, ' ') + ' '; return FRASES_BAJA.some(f => new RegExp('(^|[^a-záéíóúñ])' + f.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\$&') + '([^a-záéíóúñ]|$)').test(t)); }\n\nconst C = $('Config').first().json;\nconst COLA = $('Leer COLA').first().json.values; const H = COLA[0].map(x => String(x).trim()); const ix = (k) => H.indexOf(k);\nconst enviados = COLA.slice(1).map((r, i) => ({ fila: i + 2, correo: normCorreo(r[ix('correo')]), dominio: String(r[ix('dominio')] || '').toLowerCase(), empresa: r[ix('empresa')], persona: r[ix('persona')], asunto_1: r[ix('asunto_1')], hilos: hilosDe(r[ix('msgid_1')]).map(h => h.thread), enviado: [1, 2, 3].some(n => String(r[ix('enviado_' + n)] || '')) })).filter(e => e.enviado && e.correo);\nconst b64 = (s) => Buffer.from(String(s || '').replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8');\nfunction partes(p, out) { if (!p) return out; if (p.mimeType === 'text/plain' && p.body && p.body.data) out.plain.push(b64(p.body.data)); else if (p.mimeType === 'text/html' && p.body && p.body.data) out.html.push(b64(p.body.data)); for (const q of (p.parts || [])) partes(q, out); return out; }\nfunction sinCita(t) {\n  const L = String(t).replace(/\\r/g, '').split('\\n'); const out = [];\n  for (const l of L) { if (/^\\s*>/.test(l)) break; if (/^(El|On) .{5,120}(escribió|wrote):?\\s*$/i.test(l.trim())) break; if (/^-{2,}\\s*(Original|Mensaje original|Forwarded)/i.test(l.trim())) break; if (/^(De|From):\\s/.test(l.trim()) && out.length) break; out.push(l); }\n  return out.join('\\n').trim();\n}\nconst CLASES = ['interesado', 'pide_info', 'no_ahora', 'baja', 'rebote', 'fuera_oficina', 'otra_persona'];\nconst res = [];\nfor (const it of $input.all()) {\n  const m = it.json; if (!m || !m.id) continue;\n  const hd = {}; for (const h of ((m.payload || {}).headers || [])) hd[h.name.toLowerCase()] = h.value;\n  const P = partes(m.payload, { plain: [], html: [] });\n  const cuerpo = P.plain.length ? P.plain.join('\\n') : P.html.join('\\n').replace(/<br\\s*\\/?>/gi, '\\n').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ');\n  const nuevo = sinCita(cuerpo).slice(0, 3000);\n  const from = String(hd['from'] || ''); const fromCorreo = normCorreo((from.match(/<([^>]+)>/) || [, from])[1]);\n  const dom = fromCorreo.split('@')[1] || '';\n  const asunto = String(hd['subject'] || '');\n  const msg = { id: m.id, threadId: m.threadId, from, fromCorreo, dominio: dom, asunto, messageId: hd['message-id'] || '', references: hd['references'] || '', fecha: hd['date'] || '', texto: nuevo, snippet: m.snippet || '' };\n  let clase = null, regla = '';\n  // primero por hilo (cubre respuestas desde cualquier dirección); si no, por dominio o dirección\n  let filaRel = enviados.filter(e => m.threadId && e.hilos.includes(String(m.threadId)));\n  if (!filaRel.length) filaRel = enviados.filter(e => (e.dominio && !PROVEEDORES_PUBLICOS.includes(dom) && cubreDominio(dom, e.dominio)) || (e.correo && !PROVEEDORES_PUBLICOS.includes(dom) && cubreDominio(dom, e.correo.split('@')[1])) || e.correo === fromCorreo);\n  if (/mailer-daemon|postmaster/i.test(fromCorreo) || /(undeliverable|delivery status notification|no se pudo entregar|returned mail|mail delivery failed|failure notice)/i.test(asunto)) {\n    clase = 'rebote'; regla = 'remitente de rebote';\n    const low = cuerpo.toLowerCase(); filaRel = enviados.filter(e => low.includes(e.correo));\n    msg.dominio = filaRel[0] ? filaRel[0].dominio : '';\n  } else if (/auto-replied|auto-generated/i.test(hd['auto-submitted'] || '') || hd['x-autoreply'] || hd['x-autorespond'] || /(fuera de (la )?oficina|respuesta autom[aá]tica|automatic reply|out of (the )?office|autorespuesta|ausente|de vacaciones)/i.test(asunto)) {\n    clase = 'fuera_oficina'; regla = 'cabecera o asunto de respuesta automática';\n  } else if (/^\\s*no[\\s.!¡,]*$/i.test(nuevo.split('\\n').filter(l => l.trim())[0] || '')) {   // primera línea es solo «no» (lo demás suele ser firma)\n    clase = 'baja'; regla = 'respondió solo «no»';\n  } else if (esBaja(nuevo) || esBaja(asunto)) {\n    clase = 'baja'; regla = 'frase de baja en español';\n  }\n  if (!filaRel.length) continue; // no es respuesta a un correo de este flujo\n  // la empresa es la de la fila (no la del remitente): así una respuesta desde gmail detiene a toda la empresa\n  msg.dominio_remitente = dom; if (filaRel[0].dominio) msg.dominio = filaRel[0].dominio;\n  msg.filas = filaRel.map(e => e.fila); msg.correo_enviado = filaRel[0].correo; msg.empresa = filaRel[0].empresa; msg.persona = filaRel[0].persona;\n  const s = { msg, clase, regla, ia: { ok: false, intentos: [] }, necesita_ia: !clase && !!C.USAR_IA, prompt: null };\n  if (s.necesita_ia) s.prompt = {\n    tarea: 'clasificar', temperatura: C.TEMPERATURA_CLASIFICACION,\n    sistema: 'Clasificas respuestas a correos comerciales en frío escritos en español de Chile. Devuelves SOLO un JSON {\"clase\": \"...\", \"resumen\": \"...\"} donde clase es exactamente una de: ' + CLASES.join(', ') + '. interesado = quiere conversar, una reunión o avanzar; pide_info = pide precios, ejemplos o más detalle sin comprometerse; no_ahora = no le interesa por ahora o no es prioridad, sin pedir que no le escriban; baja = pide no recibir más correos o rechaza de forma tajante; rebote = aviso de que no se entregó; fuera_oficina = respuesta automática de ausencia; otra_persona = dice que no es la persona indicada, deriva a otra persona o el correo llegó equivocado. resumen: máximo 20 palabras en español. Ante la duda entre baja y no_ahora, elige baja.',\n    usuario: 'Asunto: ' + asunto + '\\nDe: ' + from + '\\nTexto nuevo de la respuesta (sin el correo citado):\\n\"\"\"\\n' + nuevo.slice(0, 1500) + '\\n\"\"\"\\nResponde solo con el JSON.',\n  };\n  res.push({ json: s });\n}\nreturn res;"
+      }
+    },
+    {
+      "id": "pv3-414",
+      "name": "Uno por uno",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        2420,
+        100
+      ],
+      "parameters": {
+        "batchSize": 1,
+        "options": {}
+      }
+    },
+    {
+      "id": "pv3-415",
+      "name": "Elegir clase",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        6200,
+        400
+      ],
+      "parameters": {
+        "jsCode": "const s = $input.first().json;\nif (s.clase) { s.fuente = 'regla: ' + s.regla; }\nelse if (s.ia && s.ia.ok) { s.clase = s.ia.clase; s.fuente = 'ia: ' + s.ia.proveedor; s.resumen = s.ia.resumen; }\nelse { s.clase = 'revisar'; s.fuente = 'sin IA disponible: ' + ((s.ia && s.ia.intentos) || []).map(i => i.proveedor + '→' + (i.motivos || []).join('+')).join(' ; '); }\nreturn [{ json: s }];"
+      }
+    },
+    {
+      "id": "pv3-416",
+      "name": "Decidir acciones",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2640,
+        -200
+      ],
+      "parameters": {
+        "jsCode": "const C = $('Config').first().json;\nconst COLA = $('Leer COLA').first().json.values; const H = COLA[0].map(x => String(x).trim());\nconst col = (k) => { let n = H.indexOf(k) + 1; let s = ''; while (n > 0) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); } return s; };\nconst ts = new Intl.DateTimeFormat('sv-SE', { timeZone: C.ZONA, dateStyle: 'short', timeStyle: 'short' }).format(new Date());\nfunction masHabiles(n) { let d = new Date(C.HOY + 'T12:00:00Z'); let k = 0; while (k < n) { d = new Date(d.getTime() + 86400000); const iso = d.toISOString().slice(0, 10); const wd = d.getUTCDay(); if (wd && wd !== 6 && !C.FERIADOS.includes(iso)) k++; } return d.toISOString().slice(0, 10); }\nconst filasDominio = (dom) => COLA.slice(1).map((r, i) => ({ r, fila: i + 2 })).filter(x => dom && (String(x.r[H.indexOf('dominio')] || '').toLowerCase() === dom || String(x.r[H.indexOf('correo')] || '').toLowerCase().endsWith('@' + dom)) && [1, 2, 3].some(n => String(x.r[H.indexOf('enviado_' + n)] || ''))).map(x => x.fila);\nconst data = [], respuestas = [], bajas = [], avisos = [];\nfor (const it of $input.all()) {\n  const s = it.json; const m = s.msg;\n  let estado = '', accion = '';\n  const filas = s.clase === 'rebote' || s.clase === 'fuera_oficina' ? (m.filas || []) : filasDominio(m.dominio).concat(m.filas || []).filter((v, i, a) => a.indexOf(v) === i);\n  switch (s.clase) {\n    case 'baja': estado = 'baja: ' + ts; accion = 'BAJAS_V2 + secuencia detenida para ' + m.dominio; bajas.push([ts, m.fromCorreo || m.correo_enviado, 'Outreach Engine · Respuestas: ' + s.fuente, m.dominio]); if (m.correo_enviado && m.correo_enviado !== m.fromCorreo) bajas.push([ts, m.correo_enviado, 'Outreach Engine · Respuestas (destinatario original)', m.dominio]); break;\n    case 'rebote': estado = 'rebote: ' + ts; accion = 'fila detenida; cuenta para el freno de rebotes'; break;\n    case 'fuera_oficina': estado = 'pausa_hasta:' + masHabiles(C.DIAS_HABILES_PAUSA_FUERA_OFICINA); accion = 'secuencia reprogramada'; break;\n    case 'interesado': case 'pide_info': estado = 'respondio: ' + s.clase + ' ' + ts; accion = 'aviso al operador + borrador con horarios'; avisos.push({ s, borrador: true }); break;\n    case 'no_ahora': estado = 'respondio: no_ahora ' + ts; accion = 'secuencia detenida para ' + m.dominio; break;\n    case 'otra_persona': estado = 'respondio: otra_persona ' + ts; accion = 'secuencia detenida + aviso al operador'; avisos.push({ s, borrador: false }); break;\n    default: estado = 'respondio: revisar ' + ts; accion = 'secuencia detenida + aviso al operador (no se pudo clasificar)'; avisos.push({ s, borrador: false });\n  }\n  for (const f of filas) data.push({ range: C.COLA_HOJA + '!' + col('estado_envio') + f, values: [[estado]] });\n  respuestas.push([ts, m.id, m.threadId, m.fecha, m.fromCorreo, m.dominio, s.clase, s.fuente, s.resumen || '', accion]);\n}\nreturn [{ json: { cola: { valueInputOption: 'RAW', data }, respuestas, bajas, avisos } }];"
+      }
+    },
+    {
+      "id": "pv3-417",
+      "name": "Anotar RESPUESTAS (al final)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2860,
+        400
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://sheets.googleapis.com/v4/spreadsheets/{{ $('Config').first().json.COLA_ID }}/values/{{ encodeURIComponent($('Config').first().json.COLA_HOJA_RESPUESTAS + '!A1') }}:append",
+        "options": {
+          "timeout": 60000
+        },
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleSheetsOAuth2Api",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "valueInputOption",
+              "value": "RAW"
+            },
+            {
+              "name": "insertDataOption",
+              "value": "INSERT_ROWS"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ values: $('Decidir acciones').first().json.respuestas }) }}"
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "REPLACE_ME",
+          "name": "REPLACE_ME (googleSheetsOAuth2Api)"
+        }
+      }
+    },
+    {
+      "id": "pv3-418",
+      "name": "Marcar COLA",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3080,
+        -200
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://sheets.googleapis.com/v4/spreadsheets/{{ $('Config').first().json.COLA_ID }}/values:batchUpdate",
+        "options": {
+          "timeout": 60000
+        },
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleSheetsOAuth2Api",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($('Decidir acciones').first().json.cola) }}"
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "REPLACE_ME",
+          "name": "REPLACE_ME (googleSheetsOAuth2Api)"
+        }
+      }
+    },
+    {
+      "id": "pv3-419",
+      "name": "¿Bajas?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3300,
+        -320
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "¿Bajas?",
+              "leftValue": "={{ $('Decidir acciones').first().json.bajas.length }}",
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              },
+              "rightValue": 0
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      }
+    },
+    {
+      "id": "pv3-420",
+      "name": "Anotar en BAJAS_V2",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3520,
+        -320
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://sheets.googleapis.com/v4/spreadsheets/{{ $('Config').first().json.COLA_ID }}/values/{{ encodeURIComponent($('Config').first().json.COLA_HOJA_BAJAS + '!A1') }}:append",
+        "options": {
+          "timeout": 60000
+        },
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleSheetsOAuth2Api",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "valueInputOption",
+              "value": "RAW"
+            },
+            {
+              "name": "insertDataOption",
+              "value": "INSERT_ROWS"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ values: $('Decidir acciones').first().json.bajas }) }}"
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "REPLACE_ME",
+          "name": "REPLACE_ME (googleSheetsOAuth2Api)"
+        }
+      }
+    },
+    {
+      "id": "pv3-421",
+      "name": "Interesados",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3300,
+        -80
+      ],
+      "parameters": {
+        "jsCode": "const d = $('Decidir acciones').first().json;\nreturn d.avisos.map(a => ({ json: a }));"
+      }
+    },
+    {
+      "id": "pv3-422",
+      "name": "Calendar libre",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3520,
+        -80
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://www.googleapis.com/calendar/v3/freeBusy",
+        "options": {
+          "timeout": 30000
+        },
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleCalendarOAuth2Api",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ timeMin: new Date().toISOString(), timeMax: new Date(Date.now() + 10 * 86400000).toISOString(), timeZone: $('Config').first().json.ZONA, items: [{ id: $('Config').first().json.CALENDARIO_ID }] }) }}"
+      },
+      "onError": "continueRegularOutput",
+      "executeOnce": true,
+      "notes": "Solo lectura de ocupado/libre. FALTA credencial: crear «Google Calendar OAuth2 API» llamada «Google Calendar» (la «Google account» existente devolvió 403 Forbidden el 01-11-2026) y elegirla aquí. Sin ella el borrador pide al prospecto que proponga horario.",
+      "credentials": {
+        "googleCalendarOAuth2Api": {
+          "id": "REPLACE_ME",
+          "name": "REPLACE_ME (googleCalendarOAuth2Api)"
+        }
+      }
+    },
+    {
+      "id": "pv3-423",
+      "name": "Armar aviso y borrador",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3740,
+        -80
+      ],
+      "parameters": {
+        "jsCode": "// corre UNA vez con todos los avisos de la corrida: reparte horarios distintos entre interesados\n// y recuerda (datos estáticos del flujo, 7 días) los horarios ya ofrecidos en corridas anteriores para no repetirlos.\nconst C = $('Config').first().json;\nconst avisos = $('Interesados').all().map(i => i.json);\nconst fb = $('Calendar libre').first().json || {};\nconst enc = (x) => '=?UTF-8?B?' + Buffer.from(x, 'utf8').toString('base64') + '?=';\nconst b64u = (x) => Buffer.from(x, 'utf8').toString('base64').replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '');\nconst DIAS = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];\nconst MESES = ['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'];\nlet est = {}; try { est = $getWorkflowStaticData('global'); } catch (e) { est = {}; }\nest.ofrecidos = est.ofrecidos || {};\nfor (const [k, v] of Object.entries(est.ofrecidos)) if (Date.now() - v > 7 * 86400000) delete est.ofrecidos[k];\nconst ocupado = fb.calendars ? ((fb.calendars[C.CALENDARIO_ID] || Object.values(fb.calendars)[0] || {}).busy || []) : null;\nlet calNota = '';\nconst libres = [];   // candidatos: { clave, txt, dia }\nif (!ocupado) calNota = 'Calendar no disponible (' + String(((fb.error || {}).message) || 'sin credencial o sin permiso').slice(0, 80) + '): el borrador pide al prospecto que proponga horario.';\nelse {\n  const off = (iso) => { const t = new Date(iso + 'T12:00:00Z'); const loc = new Date(t.toLocaleString('en-US', { timeZone: C.ZONA })); return Math.round((loc - new Date(t.toLocaleString('en-US', { timeZone: 'UTC' }))) / 60000); };\n  let d = new Date(C.HOY + 'T12:00:00Z');\n  for (let k = 0; k < 10; k++) {\n    d = new Date(d.getTime() + 86400000); const iso = d.toISOString().slice(0, 10); const wd = d.getUTCDay();\n    if (!wd || wd === 6 || C.FERIADOS.includes(iso)) continue;\n    for (const hh of C.REUNION_HORAS) {\n      const [h, mi] = hh.split(':').map(Number); const ini = Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10), h, mi) - off(iso) * 60000; const fin = ini + C.REUNION_MIN * 60000;\n      const iniL = h * 60 + mi, finL = iniL + C.REUNION_MIN;\n      if (C.BLOQUEO_DIARIO.some(b => { const [bh, bm] = b.desde.split(':').map(Number); const [eh, em] = b.hasta.split(':').map(Number); return iniL < eh * 60 + em && finL > bh * 60 + bm; })) continue;   // clases\n      if (ocupado.some(o => Date.parse(o.start) < fin && Date.parse(o.end) > ini)) continue;\n      const clave = iso + ' ' + hh;\n      if (est.ofrecidos[clave]) continue;   // ya ofrecido a otro prospecto\n      libres.push({ clave, dia: iso, txt: DIAS[wd] + ' ' + (+iso.slice(8, 10)) + ' de ' + MESES[+iso.slice(5, 7) - 1] + ' a las ' + hh });\n    }\n  }\n}\nconst out = [];\nfor (const a of avisos) {\n  const s = a.s, m = s.msg;\n  const slots = [];\n  if (a.borrador) for (const c of libres) { if (slots.length >= 3) break; if (slots.some(x => x.dia === c.dia)) continue; slots.push(c); }   // uno por día, distintos entre prospectos\n  for (const c of slots) { libres.splice(libres.indexOf(c), 1); est.ofrecidos[c.clave] = Date.now(); }\n  const txt = slots.map(c => c.txt);\n  const nombre = m.persona ? String(m.persona).split(/\\s+/)[0] : '';\n  const saludo = nombre ? 'Hola ' + nombre + ':' : 'Hola:';\n  const cuerpoBorrador = saludo + '\\n\\nGracias por responder. ' + (txt.length ? 'Le propongo conversar ' + C.REUNION_MIN + ' minutos por videollamada el ' + (txt.length === 1 ? txt[0] : txt.slice(0, -1).join(', el ') + ' o el ' + txt[txt.length - 1]) + '. ¿Le acomoda alguno?' : '¿Qué día y hora le acomoda esta semana para conversar ' + C.REUNION_MIN + ' minutos?') + '\\n\\n' + C.NOMBRE_REMITENTE + '\\n' + C.EMPRESA_REMITENTE;\n  const asuntoRe = /^re:/i.test(m.asunto) ? m.asunto : 'Re: ' + m.asunto;\n  const hdrB = ['From: ' + enc(C.NOMBRE_REMITENTE) + ' <' + C.REMITENTE + '>', 'To: ' + m.fromCorreo, 'Subject: ' + enc(asuntoRe)];\n  if (m.messageId) { hdrB.push('In-Reply-To: ' + m.messageId); hdrB.push('References: ' + (m.references ? m.references + ' ' : '') + m.messageId); }\n  const rawBorrador = hdrB.concat(['MIME-Version: 1.0', 'Content-Type: text/plain; charset=UTF-8', 'Content-Transfer-Encoding: base64', '', Buffer.from(cuerpoBorrador, 'utf8').toString('base64')]).join('\\r\\n');\n  const cuerpoAviso = 'Respuesta clasificada como «' + s.clase + '» (' + s.fuente + ').\\n\\nEmpresa: ' + (m.empresa || m.dominio) + '\\nDe: ' + m.from + '\\nAsunto: ' + m.asunto + '\\nResumen: ' + (s.resumen || '') + '\\n\\nTexto:\\n' + String(m.texto || m.snippet).slice(0, 1500) + '\\n\\n' + (a.borrador ? 'Te dejé un borrador de respuesta en el mismo hilo, en Borradores' + (txt.length ? ', con estos horarios libres de tu calendario (fuera de tus clases y distintos a los ofrecidos a otros prospectos): ' + txt.join('; ') : '') + '. No se envía solo.' : 'La secuencia a esa empresa quedó detenida.') + (calNota ? '\\n' + calNota : '') + '\\n\\n(aviso automático de Outreach Engine · Respuestas)';\n  const rawAviso = ['From: ' + enc(C.NOMBRE_REMITENTE) + ' <' + C.REMITENTE + '>', 'To: ' + C.AVISO_A, 'Subject: ' + enc('[Outreach Engine] ' + (s.clase === 'interesado' ? 'INTERESADO' : s.clase === 'pide_info' ? 'PIDE INFO' : s.clase.toUpperCase()) + ': ' + (m.empresa || m.dominio)), 'MIME-Version: 1.0', 'Content-Type: text/plain; charset=UTF-8', 'Content-Transfer-Encoding: base64', '', Buffer.from(cuerpoAviso, 'utf8').toString('base64')].join('\\r\\n');\n  out.push({ json: { borrador: !!a.borrador, draft: { message: { raw: b64u(rawBorrador), threadId: m.threadId } }, aviso: { raw: b64u(rawAviso) }, slots: txt, calNota, dominio: m.dominio } });\n}\nreturn out;\n"
+      }
+    },
+    {
+      "id": "pv3-424",
+      "name": "¿Borrador?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3960,
+        -200
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "¿Borrado",
+              "leftValue": "={{ $json.borrador }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      }
+    },
+    {
+      "id": "pv3-425",
+      "name": "Crear borrador (no se envía)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        4180,
+        -200
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://gmail.googleapis.com/gmail/v1/users/{{ encodeURIComponent($('Config').first().json.REMITENTE) }}/drafts",
+        "options": {
+          "timeout": 60000
+        },
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "gmailOAuth2",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.draft) }}"
+      },
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_ME",
+          "name": "REPLACE_ME (gmailOAuth2)"
+        }
+      },
+      "notes": "Crea un BORRADOR de respuesta en el mismo hilo con horarios libres. Nunca envía: el operador lo revisa y lo manda él."
+    },
+    {
+      "id": "pv3-426",
+      "name": "Avisar al operador",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3960,
+        20
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://gmail.googleapis.com/gmail/v1/users/{{ encodeURIComponent($('Config').first().json.REMITENTE) }}/messages/send",
+        "options": {
+          "timeout": 60000
+        },
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "gmailOAuth2",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ raw: $json.aviso.raw }) }}"
+      },
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_ME",
+          "name": "REPLACE_ME (gmailOAuth2)"
+        }
+      }
+    },
+    {
+      "id": "pv3-427",
+      "name": "Nota",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        200,
+        -620
+      ],
+      "parameters": {
+        "content": "## Outreach Engine · Respuestas (Claude)\nLee respuestas y rebotes a correos enviados por Outreach Engine (no toca M4): por dominio de la empresa y por HILO enviado (respuestas desde gmail/hotmail o reenvíos). RESPUESTAS se anota al final: si un paso anterior falla, el mensaje se reprocesa. Reglas primero (rebote, fuera de oficina, «no» solo, frases de baja en español), si no IA gratis en cadena con temperatura 0,1. baja → BAJAS_V2 y se detiene toda la empresa; rebote → fila detenida (cuenta para el freno del envío); fuera de oficina → pausa 5 días hábiles; interesado o pide info → aviso al operador + BORRADOR con 2–3 horarios libres reales (fuera de 15–18 h, clases); no ahora / otra persona / sin clasificar → se detiene la empresa y (salvo no ahora) se avisa. Ningún correo sale a prospectos desde aquí.",
+        "height": 260,
+        "width": 760
+      }
+    },
+    {
+      "id": "pv3-433",
+      "name": "¿IA 1?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2640,
+        400
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "¿IA 1?",
+              "leftValue": "={{ !$json.ia.ok && $json.necesita_ia && $('Config').first().json.USAR_IA && $('Config').first().json.IA[0].activo }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      }
+    },
+    {
+      "id": "pv3-428",
+      "name": "IA 1 · Groq gpt-oss-120b",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2860,
+        240
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.groq.com/openai/v1/chat/completions",
+        "options": {
+          "timeout": 60000
+        },
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "groqApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify(Object.assign({ model: $('Config').first().json.IA[0].modelo, temperature: $json.prompt.temperatura, max_tokens: 4000, response_format: { type: 'json_object' }, messages: [{ role: 'system', content: $json.prompt.sistema }, { role: 'user', content: $json.prompt.usuario }] }, $('Config').first().json.IA[0].extra || {})) }}"
+      },
+      "credentials": {
+        "groqApi": {
+          "id": "REPLACE_ME",
+          "name": "REPLACE_ME (groqApi)"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "pv3-434",
+      "name": "Validar IA 1",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3080,
+        240
+      ],
+      "parameters": {
+        "jsCode": "const C = $('Config').first().json;\nlet prev; try { prev = $('¿IA 1?').item.json; } catch (e) { prev = $('¿IA 1?').last().json; }\nconst s = JSON.parse(JSON.stringify(prev));\nconst r = $input.first().json || {};\nconst CLASES = ['interesado', 'pide_info', 'no_ahora', 'baja', 'rebote', 'fuera_oficina', 'otra_persona'];\nlet t = '';\ntry { if (r.choices) t = r.choices[0].message.content; else if (r.message) t = r.message.content; else if (r.candidates) t = r.candidates[0].content.parts.map(p => p.text).join(''); } catch (e) { t = ''; }\nt = String(t || '').replace(/<think>[\\s\\S]*?<\\/think>/g, '').replace(/```(json)?/g, '');\nlet j = null; try { j = JSON.parse(t.slice(t.indexOf('{'), t.lastIndexOf('}') + 1)); } catch (e) { j = null; }\nconst prov = C.IA[1 - 1];\nconst ok = !!(j && CLASES.includes(String(j.clase || '').trim().toLowerCase()));\ns.ia.intentos.push({ slot: 1, proveedor: prov.nombre, ok, motivos: ok ? [] : [t ? 'salida_invalida' : 'ia_error:' + String((r.error && (r.error.message || r.error)) || 'sin respuesta').slice(0, 100)] });\nif (ok) { s.ia.ok = true; s.ia.clase = String(j.clase).trim().toLowerCase(); s.ia.resumen = String(j.resumen || '').slice(0, 200); s.ia.proveedor = prov.nombre; }\nreturn [{ json: s }];"
+      }
+    },
+    {
+      "id": "pv3-435",
+      "name": "¿IA 2?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3320,
+        400
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "¿IA 2?",
+              "leftValue": "={{ !$json.ia.ok && $json.necesita_ia && $('Config').first().json.USAR_IA && $('Config').first().json.IA[1].activo }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      }
+    },
+    {
+      "id": "pv3-429",
+      "name": "IA 2 · Groq qwen3.8-27b",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3540,
+        240
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.groq.com/openai/v1/chat/completions",
+        "options": {
+          "timeout": 60000
+        },
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "groqApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify(Object.assign({ model: $('Config').first().json.IA[1].modelo, temperature: $json.prompt.temperatura, max_tokens: 4000, response_format: { type: 'json_object' }, messages: [{ role: 'system', content: $json.prompt.sistema }, { role: 'user', content: $json.prompt.usuario }] }, $('Config').first().json.IA[1].extra || {})) }}"
+      },
+      "credentials": {
+        "groqApi": {
+          "id": "REPLACE_ME",
+          "name": "REPLACE_ME (groqApi)"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "pv3-436",
+      "name": "Validar IA 2",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3760,
+        240
+      ],
+      "parameters": {
+        "jsCode": "const C = $('Config').first().json;\nlet prev; try { prev = $('¿IA 2?').item.json; } catch (e) { prev = $('¿IA 2?').last().json; }\nconst s = JSON.parse(JSON.stringify(prev));\nconst r = $input.first().json || {};\nconst CLASES = ['interesado', 'pide_info', 'no_ahora', 'baja', 'rebote', 'fuera_oficina', 'otra_persona'];\nlet t = '';\ntry { if (r.choices) t = r.choices[0].message.content; else if (r.message) t = r.message.content; else if (r.candidates) t = r.candidates[0].content.parts.map(p => p.text).join(''); } catch (e) { t = ''; }\nt = String(t || '').replace(/<think>[\\s\\S]*?<\\/think>/g, '').replace(/```(json)?/g, '');\nlet j = null; try { j = JSON.parse(t.slice(t.indexOf('{'), t.lastIndexOf('}') + 1)); } catch (e) { j = null; }\nconst prov = C.IA[2 - 1];\nconst ok = !!(j && CLASES.includes(String(j.clase || '').trim().toLowerCase()));\ns.ia.intentos.push({ slot: 2, proveedor: prov.nombre, ok, motivos: ok ? [] : [t ? 'salida_invalida' : 'ia_error:' + String((r.error && (r.error.message || r.error)) || 'sin respuesta').slice(0, 100)] });\nif (ok) { s.ia.ok = true; s.ia.clase = String(j.clase).trim().toLowerCase(); s.ia.resumen = String(j.resumen || '').slice(0, 200); s.ia.proveedor = prov.nombre; }\nreturn [{ json: s }];"
+      }
+    },
+    {
+      "id": "pv3-437",
+      "name": "¿IA 3?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        4000,
+        400
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "¿IA 3?",
+              "leftValue": "={{ !$json.ia.ok && $json.necesita_ia && $('Config').first().json.USAR_IA && $('Config').first().json.IA[2].activo }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      }
+    },
+    {
+      "id": "pv3-430",
+      "name": "IA 3 · Gemini (falta credencial)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        4220,
+        240
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://generativelanguage.googleapis.com/v1beta/models/{{ $('Config').first().json.IA[2].modelo }}:generateContent",
+        "options": {
+          "timeout": 60000
+        },
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googlePalmApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ systemInstruction: { parts: [{ text: $json.prompt.sistema }] }, contents: [{ role: 'user', parts: [{ text: $json.prompt.usuario }] }], generationConfig: { temperature: $json.prompt.temperatura, responseMimeType: 'application/json' } }) }}"
+      },
+      "onError": "continueRegularOutput",
+      "disabled": true,
+      "notes": "Gemini no viene configurado en n8n. Activar: crear credencial tipo «Google Gemini(PaLM) Api» llamada «Gemini (gratis)», elegirla aquí, reactivar este nodo y poner IA[2].activo=true en Config."
+    },
+    {
+      "id": "pv3-438",
+      "name": "Validar IA 3",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4440,
+        240
+      ],
+      "parameters": {
+        "jsCode": "const C = $('Config').first().json;\nlet prev; try { prev = $('¿IA 3?').item.json; } catch (e) { prev = $('¿IA 3?').last().json; }\nconst s = JSON.parse(JSON.stringify(prev));\nconst r = $input.first().json || {};\nconst CLASES = ['interesado', 'pide_info', 'no_ahora', 'baja', 'rebote', 'fuera_oficina', 'otra_persona'];\nlet t = '';\ntry { if (r.choices) t = r.choices[0].message.content; else if (r.message) t = r.message.content; else if (r.candidates) t = r.candidates[0].content.parts.map(p => p.text).join(''); } catch (e) { t = ''; }\nt = String(t || '').replace(/<think>[\\s\\S]*?<\\/think>/g, '').replace(/```(json)?/g, '');\nlet j = null; try { j = JSON.parse(t.slice(t.indexOf('{'), t.lastIndexOf('}') + 1)); } catch (e) { j = null; }\nconst prov = C.IA[3 - 1];\nconst ok = !!(j && CLASES.includes(String(j.clase || '').trim().toLowerCase()));\ns.ia.intentos.push({ slot: 3, proveedor: prov.nombre, ok, motivos: ok ? [] : [t ? 'salida_invalida' : 'ia_error:' + String((r.error && (r.error.message || r.error)) || 'sin respuesta').slice(0, 100)] });\nif (ok) { s.ia.ok = true; s.ia.clase = String(j.clase).trim().toLowerCase(); s.ia.resumen = String(j.resumen || '').slice(0, 200); s.ia.proveedor = prov.nombre; }\nreturn [{ json: s }];"
+      }
+    },
+    {
+      "id": "pv3-439",
+      "name": "¿IA 4?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        4680,
+        400
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "¿IA 4?",
+              "leftValue": "={{ !$json.ia.ok && $json.necesita_ia && $('Config').first().json.USAR_IA && $('Config').first().json.IA[3].activo }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      }
+    },
+    {
+      "id": "pv3-431",
+      "name": "IA 4 · OpenRouter (falta credencial)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        4900,
+        240
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://openrouter.ai/api/v1/chat/completions",
+        "options": {
+          "timeout": 60000
+        },
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "openRouterApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify(Object.assign({ model: $('Config').first().json.IA[3].modelo, temperature: $json.prompt.temperatura, max_tokens: 4000, response_format: { type: 'json_object' }, messages: [{ role: 'system', content: $json.prompt.sistema }, { role: 'user', content: $json.prompt.usuario }] }, $('Config').first().json.IA[3].extra || {})) }}"
+      },
+      "onError": "continueRegularOutput",
+      "disabled": true,
+      "notes": "OpenRouter no viene configurado en n8n. Activar: crear credencial tipo «OpenRouter» llamada «OpenRouter (gratis)», elegirla aquí, reactivar este nodo y poner IA[3].activo=true en Config."
+    },
+    {
+      "id": "pv3-440",
+      "name": "Validar IA 4",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        5120,
+        240
+      ],
+      "parameters": {
+        "jsCode": "const C = $('Config').first().json;\nlet prev; try { prev = $('¿IA 4?').item.json; } catch (e) { prev = $('¿IA 4?').last().json; }\nconst s = JSON.parse(JSON.stringify(prev));\nconst r = $input.first().json || {};\nconst CLASES = ['interesado', 'pide_info', 'no_ahora', 'baja', 'rebote', 'fuera_oficina', 'otra_persona'];\nlet t = '';\ntry { if (r.choices) t = r.choices[0].message.content; else if (r.message) t = r.message.content; else if (r.candidates) t = r.candidates[0].content.parts.map(p => p.text).join(''); } catch (e) { t = ''; }\nt = String(t || '').replace(/<think>[\\s\\S]*?<\\/think>/g, '').replace(/```(json)?/g, '');\nlet j = null; try { j = JSON.parse(t.slice(t.indexOf('{'), t.lastIndexOf('}') + 1)); } catch (e) { j = null; }\nconst prov = C.IA[4 - 1];\nconst ok = !!(j && CLASES.includes(String(j.clase || '').trim().toLowerCase()));\ns.ia.intentos.push({ slot: 4, proveedor: prov.nombre, ok, motivos: ok ? [] : [t ? 'salida_invalida' : 'ia_error:' + String((r.error && (r.error.message || r.error)) || 'sin respuesta').slice(0, 100)] });\nif (ok) { s.ia.ok = true; s.ia.clase = String(j.clase).trim().toLowerCase(); s.ia.resumen = String(j.resumen || '').slice(0, 200); s.ia.proveedor = prov.nombre; }\nreturn [{ json: s }];"
+      }
+    },
+    {
+      "id": "pv3-441",
+      "name": "¿IA 5?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        5360,
+        400
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "¿IA 5?",
+              "leftValue": "={{ !$json.ia.ok && $json.necesita_ia && $('Config').first().json.USAR_IA && $('Config').first().json.IA[4].activo }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      }
+    },
+    {
+      "id": "pv3-432",
+      "name": "IA 5 · Ollama local",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        5580,
+        240
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://127.0.0.1:11434/api/chat",
+        "options": {
+          "timeout": 120000
+        },
+        "authentication": "none",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: $('Config').first().json.IA[4].modelo, stream: false, format: 'json', think: false, options: { temperature: $json.prompt.temperatura }, messages: [{ role: 'system', content: $json.prompt.sistema }, { role: 'user', content: $json.prompt.usuario }] }) }}"
+      },
+      "onError": "continueRegularOutput",
+      "notes": "Ollama en el PC del operador (qwen3:4b), sin clave. Si no está abierto, falla y se cae a plantillas/regla."
+    },
+    {
+      "id": "pv3-442",
+      "name": "Validar IA 5",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        5800,
+        240
+      ],
+      "parameters": {
+        "jsCode": "const C = $('Config').first().json;\nlet prev; try { prev = $('¿IA 5?').item.json; } catch (e) { prev = $('¿IA 5?').last().json; }\nconst s = JSON.parse(JSON.stringify(prev));\nconst r = $input.first().json || {};\nconst CLASES = ['interesado', 'pide_info', 'no_ahora', 'baja', 'rebote', 'fuera_oficina', 'otra_persona'];\nlet t = '';\ntry { if (r.choices) t = r.choices[0].message.content; else if (r.message) t = r.message.content; else if (r.candidates) t = r.candidates[0].content.parts.map(p => p.text).join(''); } catch (e) { t = ''; }\nt = String(t || '').replace(/<think>[\\s\\S]*?<\\/think>/g, '').replace(/```(json)?/g, '');\nlet j = null; try { j = JSON.parse(t.slice(t.indexOf('{'), t.lastIndexOf('}') + 1)); } catch (e) { j = null; }\nconst prov = C.IA[5 - 1];\nconst ok = !!(j && CLASES.includes(String(j.clase || '').trim().toLowerCase()));\ns.ia.intentos.push({ slot: 5, proveedor: prov.nombre, ok, motivos: ok ? [] : [t ? 'salida_invalida' : 'ia_error:' + String((r.error && (r.error.message || r.error)) || 'sin respuesta').slice(0, 100)] });\nif (ok) { s.ia.ok = true; s.ia.clase = String(j.clase).trim().toLowerCase(); s.ia.resumen = String(j.resumen || '').slice(0, 200); s.ia.proveedor = prov.nombre; }\nreturn [{ json: s }];"
+      }
+    }
+  ],
+  "connections": {
+    "Manual": {
+      "main": [
+        [
+          {
+            "node": "Config del negocio",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Config del negocio": {
+      "main": [
+        [
+          {
+            "node": "Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Config": {
+      "main": [
+        [
+          {
+            "node": "Mi correo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mi correo": {
+      "main": [
+        [
+          {
+            "node": "Verificar remitente",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verificar remitente": {
+      "main": [
+        [
+          {
+            "node": "Leer COLA",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Leer COLA": {
+      "main": [
+        [
+          {
+            "node": "Leer RESPUESTAS",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Leer RESPUESTAS": {
+      "main": [
+        [
+          {
+            "node": "Preparar búsqueda",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Preparar búsqueda": {
+      "main": [
+        [
+          {
+            "node": "Buscar en Gmail",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Buscar en Gmail": {
+      "main": [
+        [
+          {
+            "node": "Nuevos",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Nuevos": {
+      "main": [
+        [
+          {
+            "node": "Leer mensaje",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Leer mensaje": {
+      "main": [
+        [
+          {
+            "node": "Preclasificar (reglas)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Preclasificar (reglas)": {
+      "main": [
+        [
+          {
+            "node": "Uno por uno",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Cada 20 min (7–22 h)": {
+      "main": [
+        [
+          {
+            "node": "Config del negocio",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Uno por uno": {
+      "main": [
+        [
+          {
+            "node": "Decidir acciones",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "¿IA 1?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿IA 1?": {
+      "main": [
+        [
+          {
+            "node": "IA 1 · Groq gpt-oss-120b",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "¿IA 2?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IA 1 · Groq gpt-oss-120b": {
+      "main": [
+        [
+          {
+            "node": "Validar IA 1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validar IA 1": {
+      "main": [
+        [
+          {
+            "node": "¿IA 2?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿IA 2?": {
+      "main": [
+        [
+          {
+            "node": "IA 2 · Groq qwen3.8-27b",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "¿IA 3?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IA 2 · Groq qwen3.8-27b": {
+      "main": [
+        [
+          {
+            "node": "Validar IA 2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validar IA 2": {
+      "main": [
+        [
+          {
+            "node": "¿IA 3?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿IA 3?": {
+      "main": [
+        [
+          {
+            "node": "IA 3 · Gemini (falta credencial)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "¿IA 4?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IA 3 · Gemini (falta credencial)": {
+      "main": [
+        [
+          {
+            "node": "Validar IA 3",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validar IA 3": {
+      "main": [
+        [
+          {
+            "node": "¿IA 4?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿IA 4?": {
+      "main": [
+        [
+          {
+            "node": "IA 4 · OpenRouter (falta credencial)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "¿IA 5?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IA 4 · OpenRouter (falta credencial)": {
+      "main": [
+        [
+          {
+            "node": "Validar IA 4",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validar IA 4": {
+      "main": [
+        [
+          {
+            "node": "¿IA 5?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿IA 5?": {
+      "main": [
+        [
+          {
+            "node": "IA 5 · Ollama local",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Elegir clase",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IA 5 · Ollama local": {
+      "main": [
+        [
+          {
+            "node": "Validar IA 5",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validar IA 5": {
+      "main": [
+        [
+          {
+            "node": "Elegir clase",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Elegir clase": {
+      "main": [
+        [
+          {
+            "node": "Uno por uno",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Decidir acciones": {
+      "main": [
+        [
+          {
+            "node": "Marcar COLA",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Anotar RESPUESTAS (al final)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Marcar COLA": {
+      "main": [
+        [
+          {
+            "node": "¿Bajas?",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Interesados",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Interesados": {
+      "main": [
+        [
+          {
+            "node": "Calendar libre",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Calendar libre": {
+      "main": [
+        [
+          {
+            "node": "Armar aviso y borrador",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Armar aviso y borrador": {
+      "main": [
+        [
+          {
+            "node": "¿Borrador?",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Avisar al operador",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Bajas?": {
+      "main": [
+        [
+          {
+            "node": "Anotar en BAJAS_V2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Borrador?": {
+      "main": [
+        [
+          {
+            "node": "Crear borrador (no se envía)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}
