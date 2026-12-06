@@ -1227,7 +1227,7 @@
     },
     {
       "parameters": {
-        "jsCode": "// 07-11: candado contra envíos duplicados. Al reanudarse el equipo partieron dos corridas de Envío en el mismo segundo;\n// con red, las dos habrían elegido la misma fila y enviado el mismo correo. Antes de enviar: (1) se vuelve a mirar Gmail,\n// (2) se toma un candado en ESTADO!H2 (último que escribe gana; se relee a los 3 s) y (3) se comprueba que la fila de COLA siga siendo la misma persona,\n// para que las marcas por número de fila no caigan en otra (si alguien ordenó o borró filas, se detiene sin enviar).\nconst C = $('Config').first().json;\nconst COLA = $('Leer COLA').first().json.values; const Hd = COLA[0].map(x => String(x).trim());\nconst col = (k) => { let n = Hd.indexOf(k) + 1; if (n < 1) throw new Error('Falta columna ' + k + ' en COLA'); let s = ''; while (n > 0) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); } return s; };\nconst token = 'candado_envio|' + $execution.id + '|' + Date.now();\nreturn $input.all().map((it, i) => ({ json: { _rangos: [C.COLA_HOJA_ESTADO + '!H2', C.COLA_HOJA + '!' + col('correo') + it.json.fila, C.COLA_HOJA + '!' + col('aprobado') + it.json.fila], _token: token, correo: it.json.correo, paso: it.json.paso, fila: it.json.fila }, pairedItem: { item: i } }));"
+        "jsCode": "// 07-11: candado contra envíos duplicados. Al reanudarse el equipo partieron dos corridas de Envío en el mismo segundo;\n// con red, las dos habrían elegido la misma fila y enviado el mismo correo. Antes de enviar: (1) se vuelve a mirar Gmail,\n// (2) se toma un candado en ESTADO!H2 (último que escribe gana; se relee a los 3 s) y (3) se comprueba que la fila de COLA siga siendo la misma persona,\n// para que las marcas por número de fila no caigan en otra (si alguien ordenó o borró filas, se detiene sin enviar).\nconst C = $('Config').first().json;\nconst COLA = $('Leer COLA').first().json.values; const Hd = COLA[0].map(x => String(x).trim());\nconst col = (k) => { let n = Hd.indexOf(k) + 1; if (n < 1) throw new Error('Falta columna ' + k + ' en COLA'); let s = ''; while (n > 0) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); } return s; };\nconst token = 'candado_envio|' + $execution.id + '|' + Date.now();\nreturn $input.all().map((it, i) => ({ json: { _rangos: [C.COLA_HOJA_ESTADO + '!H2', C.COLA_HOJA + '!' + col('correo') + it.json.fila, C.COLA_HOJA + '!' + col('aprobado') + it.json.fila, C.COLA_HOJA_ESTADO + '!A1:C20', C.COLA_HOJA_BAJAS + '!A1:B50000'], _token: token, correo: it.json.correo, paso: it.json.paso, fila: it.json.fila }, pairedItem: { item: i } }));"
       },
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
@@ -1284,7 +1284,7 @@
     },
     {
       "parameters": {
-        "url": "=https://sheets.googleapis.com/v4/spreadsheets/{{ $('Config').first().json.COLA_ID }}/values:batchGet?ranges={{ encodeURIComponent($('Preparar candado').first().json._rangos[0]) }}&ranges={{ encodeURIComponent($('Preparar candado').first().json._rangos[1]) }}&ranges={{ encodeURIComponent($('Preparar candado').first().json._rangos[2]) }}",
+        "url": "=https://sheets.googleapis.com/v4/spreadsheets/{{ $('Config').first().json.COLA_ID }}/values:batchGet?ranges={{ encodeURIComponent($('Preparar candado').first().json._rangos[0]) }}&ranges={{ encodeURIComponent($('Preparar candado').first().json._rangos[1]) }}&ranges={{ encodeURIComponent($('Preparar candado').first().json._rangos[2]) }}&ranges={{ encodeURIComponent($('Preparar candado').first().json._rangos[3]) }}&ranges={{ encodeURIComponent($('Preparar candado').first().json._rangos[4]) }}",
         "authentication": "predefinedCredentialType",
         "nodeCredentialType": "googleSheetsOAuth2Api",
         "options": {
@@ -1369,7 +1369,7 @@
     },
     {
       "parameters": {
-        "url": "=https://sheets.googleapis.com/v4/spreadsheets/{{ $('Config').first().json.COLA_ID }}/values:batchGet?ranges={{ encodeURIComponent($('Preparar candado').first().json._rangos[0]) }}&ranges={{ encodeURIComponent($('Preparar candado').first().json._rangos[1]) }}&ranges={{ encodeURIComponent($('Preparar candado').first().json._rangos[2]) }}",
+        "url": "=https://sheets.googleapis.com/v4/spreadsheets/{{ $('Config').first().json.COLA_ID }}/values:batchGet?ranges={{ encodeURIComponent($('Preparar candado').first().json._rangos[0]) }}&ranges={{ encodeURIComponent($('Preparar candado').first().json._rangos[1]) }}&ranges={{ encodeURIComponent($('Preparar candado').first().json._rangos[2]) }}&ranges={{ encodeURIComponent($('Preparar candado').first().json._rangos[3]) }}&ranges={{ encodeURIComponent($('Preparar candado').first().json._rangos[4]) }}",
         "authentication": "predefinedCredentialType",
         "nodeCredentialType": "googleSheetsOAuth2Api",
         "options": {
@@ -1396,7 +1396,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const normC = (c) => { c = String(c || '').trim().toLowerCase().replace(/^mailto:/, '').replace(/[<>\"'\\s]/g, ''); const m = c.match(/^([^@]+)@([^@]+)$/); return m ? m[1].split('+')[0] + '@' + m[2].replace(/\\.$/, '') : ''; };\nconst celda = (vr, k) => String((((vr[k] || {}).values || [])[0] || [])[0] || '').trim();\nconst p = $('Preparar candado').first().json;\nconst vr = $input.first().json.valueRanges || [];\nif (celda(vr, 0) !== p._token) return [];   // otra corrida tomó el candado: esta no envía\nconst enFila = celda(vr, 1);\nif (normC(enFila) !== normC(p.correo)) throw new Error('La fila ' + p.fila + ' de COLA ya no es ' + p.correo + ' (ahora: ' + (enFila || 'vacía') + '). Se detiene sin enviar ni marcar.');\nconst C = $('Config').first().json;\nconst apr = celda(vr, 2).toUpperCase();\nif (apr === 'NO' || (C.MODO === 'aprobacion' && !['SI', 'SÍ'].includes(apr))) return [];   // approval revoked after this batch was selected: do not send\nreturn [{ json: $('Aún en horario').first().json, pairedItem: { item: 0 } }];"
+        "jsCode": "const normC = (c) => { c = String(c || '').trim().toLowerCase().replace(/^mailto:/, '').replace(/[<>\"'\\s]/g, ''); const m = c.match(/^([^@]+)@([^@]+)$/); return m ? m[1].split('+')[0] + '@' + m[2].replace(/\\.$/, '') : ''; };\nconst celda = (vr, k) => String((((vr[k] || {}).values || [])[0] || [])[0] || '').trim();\nconst p = $('Preparar candado').first().json;\nconst vr = $input.first().json.valueRanges || [];\nif (celda(vr, 0) !== p._token) return [];   // otra corrida tomó el candado: esta no envía\nconst enFila = celda(vr, 1);\nif (normC(enFila) !== normC(p.correo)) throw new Error('La fila ' + p.fila + ' de COLA ya no es ' + p.correo + ' (ahora: ' + (enFila || 'vacía') + '). Se detiene sin enviar ni marcar.');\nconst C = $('Config').first().json;\nconst apr = celda(vr, 2).toUpperCase();\nconst omitir = (motivo) => [{ json: { _omitir: true, motivo, fila: p.fila }, pairedItem: { item: 0 } }];   // skip this row and go on with the next one\nif (apr === 'NO' || (C.MODO === 'aprobacion' && !['SI', 'SÍ'].includes(apr))) return omitir('aprobacion revocada');\n// brake and unsubscribes are read again right before sending (the master BAJAS sheet, kept in another spreadsheet, is only read when the batch is selected)\nconst est = (((vr[3] || {}).values) || []).find(r => String(r[0] || '').trim().toUpperCase() === 'FRENO');\nif (!est) throw new Error('No encuentro la fila FRENO en ' + C.COLA_HOJA_ESTADO + ': fail-closed, no se envía nada.');\nif (String(est[1] || '').trim()) return [];   // persistent brake: stop the whole batch\nconst PUB = ['gmail.com','hotmail.com','outlook.com','yahoo.com','yahoo.es','live.com','icloud.com','hotmail.cl','outlook.cl','gmail.cl','msn.com','protonmail.com','vtr.net','entelchile.net','terra.cl','123mail.cl'];\nconst dest = normC(p.correo); const dd = dest.split('@')[1] || '';\nconst cubre = (d, b) => d === b || d.endsWith('.' + b);\nfor (const r of (((vr[4] || {}).values) || []).slice(1)) {\n  for (const tok of String(r[1] || '').trim().toLowerCase().split(/[\\s,;]+/)) {\n    if (!tok) continue;\n    if (tok.startsWith('@')) { if (cubre(dd, tok.slice(1))) return omitir('dominio dado de baja'); continue; }\n    if (tok.includes('@')) { const n = normC(tok); if (!n) continue; if (n === dest) return omitir('correo dado de baja'); const d = n.split('@')[1]; if (d && !PUB.includes(d) && cubre(dd, d)) return omitir('dominio dado de baja'); }\n    else if (/^[a-z0-9.-]+\\.[a-z]{2,}$/.test(tok) && cubre(dd, tok.replace(/^www\\./, ''))) return omitir('dominio dado de baja');\n  }\n}\nreturn [{ json: $('Aún en horario').first().json, pairedItem: { item: 0 } }];"
       },
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
@@ -1406,6 +1406,40 @@
       ],
       "id": "381ff08f-380f-56f8-b2f0-dac1baef5c18",
       "name": "¿Candado propio?"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "¿Enviar esta fila?",
+              "leftValue": "={{ $json._omitir ? 'omitir' : 'enviar' }}",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              },
+              "rightValue": "enviar"
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "id": "pv4-301",
+      "name": "¿Enviar esta fila?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        6448,
+        388
+      ]
     }
   ],
   "connections": {
@@ -1950,7 +1984,25 @@
       "main": [
         [
           {
+            "node": "¿Enviar esta fila?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Enviar esta fila?": {
+      "main": [
+        [
+          {
             "node": "Enviar (Gmail)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Uno por uno",
             "type": "main",
             "index": 0
           }

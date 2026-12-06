@@ -48,7 +48,7 @@ MIT licensed. Status: used in production by its author; shared as-is, issues wel
 
 ## Known limitations
 
-- **Approval is re-checked right before each send** (the `aprobado` cell is re-read after the lock), so setting a row to `NO` after the batch was selected stops that email; the check is still a read, not an atomic transaction.
+- **Approval, brake and unsubscribes are re-checked right before each send** (`aprobado`, the `FRENO` cell and `BAJAS_V2` are re-read after the lock). A row set to `NO` or unsubscribed after the batch was selected is skipped and the run goes on with the next row; a persistent brake stops the batch. The check is still a read, not an atomic transaction, and the master `BAJAS` sheet (another spreadsheet) is only read when the batch is selected.
 - **No exactly-once sending.** Google Sheets has no atomic compare-and-set and Gmail accepts a message before the queue row is updated, so a crash or two parallel runs can still send a duplicate. Run n8n with concurrency 1 (`N8N_CONCURRENCY_PRODUCTION_LIMIT=1`) and a single schedule, and reconcile uncertain sends by hand.
 - **DNS rebinding is not fully closed** in the website profiler (n8n cannot pin the resolved IP). Block private ranges and cloud metadata addresses in the network where n8n runs.
 - **AI reply classification is off by default** (`USAR_IA=false`). If you turn it on, the text of a received reply is sent to the configured model provider and its answer can mark a domain as opted out or pause follow-ups; keep a human review on those states.
